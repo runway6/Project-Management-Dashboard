@@ -20,17 +20,30 @@ SAFE_PROJ_LOG_RE = re.compile(
     r"^projects/[A-Za-z0-9._\-\u4e00-\u9fff]+/[A-Za-z0-9._\-\u4e00-\u9fff]+\.(?:log|md)$"
 )
 SAFE_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+SAFE_TASK_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _DATE_IN_NAME_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 _TASK_LOG_NAME_RE = re.compile(r"^(?:task|manual)_([A-Za-z0-9._-]+?)_(\d{4}-\d{2}-\d{2}|\d{8}_\d{6})\.log$")
 ERROR_KEYWORDS = ("❌", "⚠️", "ERROR", "Traceback", "异常", "失败", "TIMEOUT")
+_STRICT_ERROR_KEYWORDS = ("❌", "ERROR", "Traceback", "异常", "失败", "TIMEOUT")
+_WARN_KEYWORDS = ("⚠️", "WARN", "WARNING", "警告")
 _SUMMARY_HINT_WORDS = ("完成", "台账", "汇总", "摘要", "跳过")
 _ZERO_FAIL_RE = re.compile(r"(?:失败\s*[:=：]?\s*0(?!\d)|❌\s*失败\s*0(?!\d))")
 _REAL_EXC_RE = re.compile(r"\b(?:Traceback|Exception|ERROR|TIMEOUT)\b")
-
 _CN_SUCCESS_VALUES = frozenset({"已完成", "完成", "已签到", "已处理", "成功", "SUCCESS", "DONE", "OK", "COMPLETED"})
-_CN_FAILED_VALUES = frozenset({"失败", "异常", "FAILED", "ERROR"})
+_CN_FAILED_VALUES = frozenset({"失败", "异常", "部分完成", "FAILED", "ERROR", "PARTIAL"})
 _CN_RUNNING_VALUES = frozenset({"进行中", "运行中", "RUNNING"})
 _CN_SKIPPED_VALUES = frozenset({"跳过", "已跳过", "冷却中", "SKIPPED", "SKIP", "COOLDOWN"})
+AUTH_HINT_RE = re.compile(
+    r"(\[AUTH_EXPIRED\]|登录已过期|登录过期|登录失效|重新登录|cookie.{0,12}(失效|过期|invalid|expired)|"
+    r"token.{0,12}(失效|过期|invalid|expired)|session.{0,12}(expired|invalid)|"
+    r"\b401\b.{0,24}(unauthoriz|token|auth|login|session)|unauthorized|not logged in|please login)",
+    re.IGNORECASE,
+)
+_LAUNCH_COUNT_CACHE: dict[tuple[str, int, int], int] = {}
+_SENSITIVE_REASON_RE = re.compile(
+    r"(bearer\s+[A-Za-z0-9._\-]+|(?:token|cookie|session|key|secret|auth)\s*[:=]\s*\S+|0x[0-9a-fA-F]{16,})",
+    re.IGNORECASE,
+)
 _INDEX_COLUMN_CANDIDATES = ("序号", "Index", "index", "ID", "id", "#")
 
 
@@ -94,15 +107,31 @@ def parse_range_filter_from_args(args_str: str) -> Optional[IndexRangeFilter]:
     return IndexRangeFilter(spans) if spans else None
 
 
-def _is_real_error_line(line: str) -> bool:
-    """判断日志行是否为真实报错/告警，过滤掉含“失败 0”的正常汇总行。"""
-    if not any(kw in line for kw in ERROR_KEYWORDS):
+def _is_warn_or_error_line(line: str) -> bool:
+    """判断日志行是否为真实告警或报错，过滤含“失败 0”的正常汇总行。"""
+    if not (any(kw in line for kw in ERROR_KEYWORDS) or any(kw in line for kw in _WARN_KEYWORDS)):
+        return False
+    if _REAL_EXC_RE.search(line) or any(kw in line for kw in _WARN_KEYWORDS):
+        return True
+    if _ZERO_FAIL_RE.search(line) and any(w in line for w in _SUMMARY_HINT_WORDS):
+        return False
+    return True
+
+
+def _is_strict_error_line(line: str) -> bool:
+    """判断日志行是否为严格报错（不含纯警告），过滤含“失败 0”的正常汇总行。"""
+    if not any(kw in line for kw in _STRICT_ERROR_KEYWORDS):
         return False
     if _REAL_EXC_RE.search(line):
         return True
     if _ZERO_FAIL_RE.search(line) and any(w in line for w in _SUMMARY_HINT_WORDS):
         return False
     return True
+
+
+def _is_real_error_line(line: str) -> bool:
+    """判断日志行是否为真实报错/告警，过滤掉含“失败 0”的正常汇总行。"""
+    return _is_warn_or_error_line(line)
 
 
 def validate_log_rel_path(rel_path: str) -> str:
@@ -118,10 +147,15 @@ def validate_log_rel_path(rel_path: str) -> str:
 
 
 def filter_log_content(content: str, level: str = "all", query: str = "", limit: int = 120) -> str:
-    """按级别（全部 / 仅报错与警告）及关键字过滤日志文本并返回末尾 limit 行。"""
+    """按级别（all / error / errors / warn / auth）及关键字过滤日志文本并返回末尾 limit 行。"""
     lines = str(content or "").splitlines()
-    if str(level or "all").strip().lower() == "errors":
-        lines = [ln for ln in lines if any(kw in ln for kw in ERROR_KEYWORDS)]
+    lv = str(level or "all").strip().lower()
+    if lv == "error":
+        lines = [ln for ln in lines if _is_strict_error_line(ln)]
+    elif lv in ("errors", "warn", "warning"):
+        lines = [ln for ln in lines if _is_warn_or_error_line(ln)]
+    elif lv == "auth":
+        lines = [ln for ln in lines if AUTH_HINT_RE.search(ln)]
     q = str(query or "").strip().lower()
     if q:
         lines = [ln for ln in lines if q in ln.lower()]
@@ -212,34 +246,51 @@ def list_grouped_logs(logs_dir: Path, task_ids: Sequence[str] = ()) -> dict[str,
     }
 
 
-def _classify_english_status(row: Mapping[str, Any], check_date: str, *, strict_date: bool) -> str:
+def _classify_cn_skip(row: Mapping[str, Any]) -> str:
+    reason = str(row.get("失败原因") or row.get("SkipReason") or "").strip().lower()
+    if any(k in reason for k in ("冷却", "cooldown", "skipreason", "跳过名单", "上限", "未解锁", "余额不足")):
+        return "skipped_other"
+    return "skipped_done"
+
+
+def _classify_english_status(
+    row: Mapping[str, Any],
+    check_date: str,
+    *,
+    strict_date: bool,
+    is_daily_csv: bool = False,
+) -> str:
     skip_reason = str(row.get("SkipReason") or "").strip()
     if skip_reason:
-        return "skipped"
+        return "skipped_other"
     cooldown = str(row.get("CooldownUntilUTC") or "").strip()[:10]
     if cooldown and check_date and check_date <= cooldown:
-        return "skipped"
+        return "skipped_other"
 
     st = str(row.get("Status") or "").strip().upper()
     if not st:
         return "pending"
     if strict_date and check_date:
-        if st in (f"DONE_{check_date}", f"SUCCESS_{check_date}", "DONE", "SUCCESS"):
+        if st in (f"DONE_{check_date}", f"SUCCESS_{check_date}") or (is_daily_csv and st in ("DONE", "SUCCESS")):
             return "success"
-        if st in (f"FAILED_{check_date}", "FAILED"):
+        if st in (f"FAILED_{check_date}", f"PARTIAL_{check_date}") or (is_daily_csv and st in ("FAILED", "PARTIAL")):
             return "failed"
-        if st in (f"SKIPPED_{check_date}", "SKIPPED"):
-            return "skipped"
+        if st == f"SKIPPED_{check_date}":
+            return "skipped_done"
+        if is_daily_csv and st == "SKIPPED":
+            return _classify_cn_skip(row)
         if st == "RUNNING":
             return "running"
         return "pending"
 
     if st.startswith(("DONE_", "SUCCESS_")) or st in ("DONE", "SUCCESS"):
         return "success"
-    if st.startswith("FAILED_") or st == "FAILED":
+    if st.startswith(("FAILED_", "PARTIAL_")) or st in ("FAILED", "PARTIAL"):
         return "failed"
-    if st.startswith("SKIPPED_") or st == "SKIPPED":
-        return "skipped"
+    if st.startswith("SKIPPED_"):
+        return "skipped_done"
+    if st == "SKIPPED":
+        return "skipped_other"
     if st == "RUNNING":
         return "running"
     return "pending"
@@ -267,10 +318,13 @@ def summarize_project_csv(
     running = 0
     pending = 0
     skipped = 0
+    skipped_done = 0
+    skipped_other = 0
     points_total = 0
     invites_total = 0
     actions = {"发币": 0, "买入": 0, "卖出": 0, "清仓": 0}
     check_date = str(target_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")).strip()
+    is_daily_csv = bool(_DATE_IN_NAME_RE.search(csv_path.name))
 
     try:
         with open(csv_path, encoding="utf-8-sig", newline="", errors="replace") as fp:
@@ -290,7 +344,6 @@ def summarize_project_csv(
                             row_idx = int(raw_idx)
                     if not range_filter.contains(row_idx):
                         continue
-
                 total += 1
                 if has_cn_status or not has_en_status:
                     st = str(row.get("状态") or "").strip()
@@ -303,18 +356,28 @@ def summarize_project_csv(
                         running += 1
                     elif st in _CN_SKIPPED_VALUES or st_up in _CN_SKIPPED_VALUES:
                         skipped += 1
+                        if st == "冷却中" or st_up == "COOLDOWN" or _classify_cn_skip(row) == "skipped_other":
+                            skipped_other += 1
+                        else:
+                            skipped_done += 1
                     else:
                         pending += 1
                 else:
-                    bucket = _classify_english_status(row, check_date, strict_date=bool(target_date))
+                    bucket = _classify_english_status(
+                        row, check_date, strict_date=bool(target_date), is_daily_csv=is_daily_csv
+                    )
                     if bucket == "success":
                         success += 1
                     elif bucket == "failed":
                         failed += 1
                     elif bucket == "running":
                         running += 1
-                    elif bucket == "skipped":
+                    elif bucket == "skipped_done":
                         skipped += 1
+                        skipped_done += 1
+                    elif bucket in ("skipped", "skipped_other"):
+                        skipped += 1
+                        skipped_other += 1
                     else:
                         pending += 1
 
@@ -356,6 +419,8 @@ def summarize_project_csv(
         "running": running,
         "pending": pending,
         "skipped": skipped,
+        "skipped_done": skipped_done,
+        "skipped_other": skipped_other,
         "points_total": points_total,
         "invites_total": invites_total,
         "actions": actions,
@@ -363,29 +428,52 @@ def summarize_project_csv(
 
 
 def _candidate_task_log_paths(logs_dir: Path, task_id: str, utc_date: str) -> list[Path]:
-    return [
-        logs_dir / "projects" / task_id / f"{utc_date}.log",
-        logs_dir / f"task_{task_id}_{utc_date}.log",
+    tid = str(task_id or "").strip()
+    if not tid or not SAFE_TASK_ID_RE.fullmatch(tid):
+        return []
+    base_logs = Path(logs_dir).resolve()
+    raw_cands = [
+        base_logs / "projects" / tid / f"{utc_date}.log",
+        base_logs / f"task_{tid}_{utc_date}.log",
     ]
+    safe: list[Path] = []
+    for cand in raw_cands:
+        resolved = _safe_resolve_inside(cand, base_logs)
+        if resolved is None:
+            continue
+        if cand.parent.name == tid and resolved.parent.name != tid:
+            continue
+        safe.append(resolved)
+    return safe
 
 
 def count_launches_from_logs(logs_dir: Path, task_id: str, utc_date: str) -> int:
-    """从项目日志统计当日 `启动任务 <id>` 触发次数（兼容旧日志）。"""
+    """从项目日志统计当日 `启动任务 <id>` 触发次数（带文件 mtime/size 缓存，兼容旧日志）。"""
     marker = f"启动任务 {task_id}"
     count = 0
     for p in _candidate_task_log_paths(Path(logs_dir), task_id, utc_date):
         if not p.is_file():
             continue
         try:
+            st = p.stat()
+            cache_key = (str(p.resolve()), int(st.st_mtime_ns), int(st.st_size))
+            cached = _LAUNCH_COUNT_CACHE.get(cache_key)
+            if cached is not None:
+                count += cached
+                continue
             text = p.read_text(encoding="utf-8", errors="replace")
-            count += text.count(marker)
+            cnt = text.count(marker)
+            if len(_LAUNCH_COUNT_CACHE) >= 512:
+                _LAUNCH_COUNT_CACHE.clear()
+            _LAUNCH_COUNT_CACHE[cache_key] = cnt
+            count += cnt
         except Exception:
             pass
     return count
 
 
 def extract_recent_errors(logs_dir: Path, task_id: str, utc_date: str, limit: int = 3) -> list[str]:
-    """提取指定项目当日日志中最近几条报错或告警摘要。"""
+    """提取指定项目当日日志中最近几条报错或告警摘要（已脱敏，防范凭证泄入概览）。"""
     collected: list[str] = []
     for p in _candidate_task_log_paths(Path(logs_dir), task_id, utc_date):
         if not p.is_file():
@@ -399,7 +487,7 @@ def extract_recent_errors(logs_dir: Path, task_id: str, utc_date: str, limit: in
             text = raw.decode("utf-8", errors="replace")
             for ln in text.splitlines():
                 if _is_real_error_line(ln):
-                    collected.append(ln.strip()[:160])
+                    collected.append(sanitize_reason_text(ln.strip()))
         except Exception:
             pass
     return collected[-max(1, limit) :]
@@ -505,18 +593,28 @@ def build_daily_report(
         is_active_now = tid in active_tids
         range_filter = parse_range_filter_from_args(str(t.get("args") or ""))
 
-        # 查找业务台账 CSV（优先日切表，其次 V2 按日目录，最后回退单表 accounts.csv）
+        # 查找业务台账 CSV（逐层校验项目与 data 目录边界，阻断跨项目软链/Junction 逃逸）
         csv_stats: Optional[dict[str, Any]] = None
-        for cand_csv in (
-            shared_dir / "projects" / tid / "data" / "daily" / f"daily_tasks_{target_date}.csv",
-            shared_dir / "projects" / tid / "data" / f"daily_tasks_{target_date}.csv",
-            root_dir / "projects" / tid / "data" / "daily" / f"daily_tasks_{target_date}.csv",
-            root_dir / "projects" / tid / "data" / f"daily_tasks_{target_date}.csv",
-            shared_dir / "projects" / tid / "data" / "accounts.csv",
-            root_dir / "projects" / tid / "data" / "accounts.csv",
-        ):
-            if cand_csv.is_file():
-                csv_stats = summarize_project_csv(cand_csv, target_date=target_date, range_filter=range_filter)
+        safe_data_dirs = _resolve_safe_task_data_dirs(root_dir, shared_dir, tid)
+        csv_candidates: list[Path] = []
+        for sdir in safe_data_dirs:
+            csv_candidates.append(sdir / "daily" / f"daily_tasks_{target_date}.csv")
+            csv_candidates.append(sdir / f"daily_tasks_{target_date}.csv")
+        for sdir in safe_data_dirs:
+            # 存在 V2 daily 目录且查历史日期缺当日表时，不再回退 accounts.csv
+            if target_date != today_utc and (sdir / "daily").is_dir():
+                continue
+            csv_candidates.append(sdir / "accounts.csv")
+        for cand_csv in csv_candidates:
+            safe_csv = next(
+                (sd for sd in safe_data_dirs if _safe_resolve_inside(cand_csv, sd) is not None),
+                None,
+            )
+            if safe_csv is None:
+                continue
+            resolved_csv = _safe_resolve_inside(cand_csv, safe_csv)
+            if resolved_csv is not None and resolved_csv.is_file():
+                csv_stats = summarize_project_csv(resolved_csv, target_date=target_date, range_filter=range_filter)
                 if csv_stats is not None:
                     break
 
@@ -527,6 +625,8 @@ def build_daily_report(
             p_running = csv_stats["running"]
             p_pending = csv_stats["pending"]
             p_skipped = csv_stats["skipped"]
+            p_skipped_done = csv_stats.get("skipped_done", p_skipped)
+            p_skipped_other = csv_stats.get("skipped_other", 0)
             p_points = csv_stats.get("points_total", 0)
             p_invites = csv_stats.get("invites_total", 0)
             p_actions = csv_stats["actions"]
@@ -536,22 +636,35 @@ def build_daily_report(
             p_success = int(sm.get("success") or 0)
             p_failed = int(sm.get("failed") or 0)
             p_skipped = int(sm.get("skipped") or 0)
+            p_skipped_done = p_skipped
+            p_skipped_other = 0
             p_running = 0
             p_pending = max(0, p_total - p_success - p_failed - p_skipped)
             p_points = 0
             p_invites = 0
             p_actions = {"发币": 0, "买入": 0, "卖出": 0, "清仓": 0}
 
-        # 有效完成数 = 本日新增成功 + 当日已完成跳过（如 UTC 当日已签到的账号）
-        p_done = p_success + p_skipped
+        # 有效完成数 = 本日新增成功 + 当日已完成跳过（仅计 skipped_done，排除冷却跳过虚高）
+        p_done = p_success + p_skipped_done
         comp_rate = round(p_done / p_total * 100, 1) if p_total > 0 else None
         attempted = p_done + p_failed
         succ_rate = round(p_done / attempted * 100, 1) if attempted > 0 else None
 
         log_launches = count_launches_from_logs(logs_dir, tid, target_date)
-        state_launches = int(run_info.get("launch_count") or (1 if run_info else 0)) if state_matches_date else 0
+        reset_map = (
+            daily_state.get("reset_history", {})
+            if (state_matches_date and isinstance(daily_state.get("reset_history"), Mapping))
+            else {}
+        )
+        reset_info = reset_map.get(tid) if isinstance(reset_map.get(tid), Mapping) else {}
+        reset_hist = list(reset_info.get("launch_history") or [])
+        cur_hist = list(run_info.get("launch_history") or []) if state_matches_date else []
+        launch_history = (reset_hist + cur_hist)[-20:]
+        state_launches = max(
+            int(run_info.get("launch_count") or (1 if run_info else 0)) if state_matches_date else 0,
+            len(launch_history),
+        )
         launch_count = max(log_launches, state_launches)
-        launch_history = list(run_info.get("launch_history") or []) if state_matches_date else []
 
         raw_status = str(run_info.get("status") or "").strip().upper() if run_info else ""
         # 若进程已不在真实活跃列表，绝不沿用 daily_state 中残留的 RUNNING
@@ -587,6 +700,21 @@ def build_daily_report(
         else:
             status = "PENDING"
 
+        # 统一 4 态口径供前端使用: running | error | completed | pending
+        all_done_clean = p_total > 0 and p_done == p_total and p_failed == 0 and p_pending == 0 and p_running == 0
+        if is_active_now:
+            ui_status = "running"
+        elif all_done_clean or (p_total == 0 and raw_status == "SUCCESS"):
+            ui_status = "completed"
+        elif (
+            raw_status in ("FAILED", "ERROR", "TIMEOUT", "STOPPED")
+            or p_failed > 0
+            or status in ("FAILED", "ERROR", "TIMEOUT", "PARTIAL")
+        ):
+            ui_status = "error"
+        else:
+            ui_status = "pending"
+
         if status == "RUNNING":
             running_projects += 1
 
@@ -612,6 +740,8 @@ def build_daily_report(
             "id": tid,
             "name": tname,
             "status": status,
+            "ui_status": ui_status,
+            "raw_status": raw_status,
             "enabled": enabled,
             "archived": archived,
             "utc_time": str(t.get("utc_time") or ""),
@@ -622,6 +752,8 @@ def build_daily_report(
             "running": p_running,
             "pending": p_pending,
             "skipped": p_skipped,
+            "skipped_done": p_skipped_done,
+            "skipped_other": p_skipped_other,
             "points_total": p_points,
             "invites_total": p_invites,
             "fruit_summary": fruit_summary,
@@ -637,7 +769,8 @@ def build_daily_report(
 
         total_launches += launch_count
         # 已暂停/归档且今日从未运行过的项目不计入全局今日进度分母，避免拉低整体完成率
-        if enabled or launch_count > 0 or p_done > 0 or p_failed > 0 or is_active_now:
+        include_in_global = enabled or launch_count > 0 or p_done > 0 or p_failed > 0 or is_active_now
+        if include_in_global:
             acc_total += p_total
             acc_success += p_success
             acc_failed += p_failed
@@ -647,10 +780,18 @@ def build_daily_report(
         for k in actions_total:
             actions_total[k] += p_actions.get(k, 0)
 
-    acc_done = acc_success + acc_skipped
-    overall_completion = round(acc_done / acc_total * 100, 1) if acc_total > 0 else None
-    overall_attempted = acc_done + acc_failed
-    overall_success = round(acc_done / overall_attempted * 100, 1) if overall_attempted > 0 else None
+    acc_done_total = sum(
+        int(it.get("effective_done") or 0)
+        for it in project_items
+        if it.get("enabled")
+        or int(it.get("launch_count") or 0) > 0
+        or int(it.get("effective_done") or 0) > 0
+        or int(it.get("failed") or 0) > 0
+        or str(it.get("status") or "") == "RUNNING"
+    )
+    overall_completion = round(acc_done_total / acc_total * 100, 1) if acc_total > 0 else None
+    overall_attempted = acc_done_total + acc_failed
+    overall_success = round(acc_done_total / overall_attempted * 100, 1) if overall_attempted > 0 else None
 
     available_dates = _collect_available_dates(root_dir, logs_dir, today_utc)
     if target_date not in available_dates:
@@ -701,7 +842,7 @@ def _render_markdown_summary(target_date: str, summary: dict[str, Any], items: l
         "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
     ])
     for it in items:
-        progress = f"{it['success']} / {it['total']}" if it["total"] > 0 else "-"
+        progress = f"{it['effective_done']} / {it['total']}" if it["total"] > 0 else "-"
         c_str = f"{it['completion_rate']}%" if it["completion_rate"] is not None else "-"
         s_str = f"{it['success_rate']}%" if it["success_rate"] is not None else "-"
         el_str = f"{it['elapsed_sec']}s" if it["elapsed_sec"] is not None else "-"
@@ -709,3 +850,288 @@ def _render_markdown_summary(target_date: str, summary: dict[str, Any], items: l
             f"| `{it['id']}` ({it['name']}) | {it['status']} | {progress} | {c_str} | {s_str} | {it['launch_count']} 次 | {el_str} |"
         )
     return "\n".join(lines) + "\n"
+
+
+def parse_strict_date(date_str: str) -> str:
+    """严格校验 YYYY-MM-DD 公历日期，合法则返回规范化字符串，否则抛出 ValueError。"""
+    cleaned = str(date_str or "").strip()
+    if not SAFE_DATE_RE.fullmatch(cleaned):
+        raise ValueError(f"日期格式必须为 YYYY-MM-DD: {date_str!r}")
+    try:
+        datetime.strptime(cleaned, "%Y-%m-%d")
+    except ValueError as exc:
+        raise ValueError(f"无效的公历日期: {date_str!r}") from exc
+    return cleaned
+
+
+def mask_wallet_display(raw_val: str) -> str:
+    """强制脱敏钱包地址为 `前6…后4`，绝不输出完整地址或长十六进制串。"""
+    val = str(raw_val or "").strip()
+    if not val:
+        return ""
+    if (".." in val or "…" in val) and len(val) <= 18:
+        return val
+    if len(val) > 12:
+        return f"{val[:6]}…{val[-4:]}"
+    if len(val) > 6:
+        return f"{val[:3]}…{val[-2:]}"
+    return "***"
+
+
+def sanitize_reason_text(raw: str) -> str:
+    """脱敏失败/跳过原因文本，掩码疑似密钥/Token/长十六进制并限制长度。"""
+    txt = str(raw or "").strip().replace("\r", " ").replace("\n", " ")
+    if not txt:
+        return ""
+    txt = _SENSITIVE_REASON_RE.sub("[REDACTED]", txt)
+    if len(txt) > 160:
+        return txt[:157] + "..."
+    return txt
+
+
+def compress_indices_list(indices: Sequence[int]) -> str:
+    """将正整数账号编号列表去重排序并压缩为多段范围字符串（如 `2,17-19,45`）。"""
+    nums = sorted({int(x) for x in indices if int(x) > 0})
+    if not nums:
+        return ""
+    ranges: list[str] = []
+    start = prev = nums[0]
+    for n in nums[1:]:
+        if n == prev + 1:
+            prev = n
+        else:
+            ranges.append(f"{start}-{prev}" if start != prev else str(start))
+            start = prev = n
+    ranges.append(f"{start}-{prev}" if start != prev else str(start))
+    return ",".join(ranges)
+
+
+def _safe_resolve_inside(cand: Path, base_dir: Path) -> Optional[Path]:
+    try:
+        base_resolved = base_dir.resolve()
+        cand_resolved = cand.resolve()
+        cand_resolved.relative_to(base_resolved)
+    except (OSError, ValueError):
+        return None
+    return cand_resolved
+
+
+def _resolve_safe_task_data_dirs(root_dir: Path, shared_dir: Path, tid: str) -> list[Path]:
+    """逐级校验 projects/<tid>/data，彻底阻断跨项目 symlink/Junction 与 root 外逃逸。"""
+    if not tid or not SAFE_TASK_ID_RE.fullmatch(tid):
+        return []
+    safe_dirs: list[Path] = []
+    for base in (shared_dir, root_dir):
+        proj_base = base / "projects"
+        if not proj_base.is_dir():
+            continue
+        proj_dir = _safe_resolve_inside(proj_base / tid, proj_base)
+        if proj_dir is None or proj_dir.name != tid or not proj_dir.is_dir():
+            continue
+        data_dir = _safe_resolve_inside(proj_dir / "data", proj_dir)
+        if data_dir is not None and data_dir.is_dir() and data_dir not in safe_dirs:
+            safe_dirs.append(data_dir)
+    return safe_dirs
+
+
+def read_sanitized_daily_accounts(
+    root_dir: Path,
+    task_id: str,
+    target_date: str,
+    *,
+    is_today: bool,
+) -> dict[str, Any]:
+    """
+    严格白名单读取项目账号台账（逐层校验项目/数据目录边界，禁止任何路径逃逸/软链逃逸/敏感列回传）。
+    - 历史日期（is_today=False）：仅读 daily_tasks_<date>.csv，缺失不回退 accounts.csv；
+    - 今日（is_today=True）：优先 daily_tasks_<date>.csv，缺失才回退只读展示 accounts.csv（无日期戳状态标 unverified）。
+    """
+    tid = str(task_id or "").strip()
+    if not tid or not SAFE_TASK_ID_RE.fullmatch(tid):
+        raise ValueError(f"非法项目 ID: {task_id!r}")
+    date_clean = parse_strict_date(target_date)
+
+    root_resolved = Path(root_dir).expanduser().resolve()
+    shared_dir, _ = _resolve_logs_and_shared_dirs(root_resolved)
+    safe_data_dirs = _resolve_safe_task_data_dirs(root_resolved, shared_dir, tid)
+
+    candidates: list[tuple[Path, Path, str]] = []
+    for safe_data in safe_data_dirs:
+        candidates.append((safe_data, safe_data / "daily" / f"daily_tasks_{date_clean}.csv", "daily_csv"))
+        candidates.append((safe_data, safe_data / f"daily_tasks_{date_clean}.csv", "daily_csv"))
+    if is_today:
+        for safe_data in safe_data_dirs:
+            candidates.append((safe_data, safe_data / "accounts.csv", "accounts_fallback"))
+
+    chosen_file: Optional[Path] = None
+    source = "none"
+    for data_root, cand_path, cand_src in candidates:
+        safe_csv = _safe_resolve_inside(cand_path, data_root)
+        if safe_csv is not None and safe_csv.is_file():
+            chosen_file = safe_csv
+            source = cand_src
+            break
+
+    empty_summary = {
+        "total": 0,
+        "completed": 0,
+        "skipped_done": 0,
+        "skipped_other": 0,
+        "failed": 0,
+        "running": 0,
+        "pending": 0,
+        "unverified": 0,
+    }
+    if chosen_file is None:
+        return {
+            "ok": True,
+            "task_id": tid,
+            "date": date_clean,
+            "is_today": bool(is_today),
+            "available": False,
+            "source": "none",
+            "rerunnable_failed": False,
+            "rerunnable_selection": False,
+            "snapshot_version": "",
+            "summary": empty_summary,
+            "failed_indices": [],
+            "failed_range": "",
+            "rows": [],
+        }
+
+    st_stat = chosen_file.stat()
+    snapshot_version = f"{int(st_stat.st_mtime_ns)}:{int(st_stat.st_size)}"
+    rows_out: list[dict[str, Any]] = []
+    summary = dict(empty_summary)
+    failed_indices: list[int] = []
+    max_index = 0
+
+    with open(chosen_file, encoding="utf-8-sig", newline="", errors="replace") as fp:
+        reader = csv.DictReader(fp)
+        fields = set(reader.fieldnames or [])
+        has_cn_status = "状态" in fields
+        has_en_status = ("Status" in fields) or ("CooldownUntilUTC" in fields) or ("SkipReason" in fields)
+
+        for row in reader:
+            raw_idx = ""
+            for idx_col in ("序号", "Index", "号", "index"):
+                if idx_col in fields and str(row.get(idx_col) or "").strip():
+                    raw_idx = str(row.get(idx_col) or "").strip()
+                    break
+            idx_val: Optional[int] = int(raw_idx) if raw_idx.isdigit() and int(raw_idx) > 0 else None
+            if idx_val is not None and idx_val > max_index:
+                max_index = idx_val
+
+            raw_wallet = ""
+            for w_col in ("钱包摘要", "钱包地址", "WalletAddress", "Address", "wallet"):
+                if w_col in fields and str(row.get(w_col) or "").strip():
+                    raw_wallet = str(row.get(w_col) or "").strip()
+                    break
+            wallet_masked = mask_wallet_display(raw_wallet)
+
+            raw_status = ""
+            norm_status = "pending"
+            if has_cn_status or not has_en_status:
+                raw_status = str(row.get("状态") or "").strip()
+                raw_up = raw_status.upper()
+                if raw_status in _CN_SUCCESS_VALUES or raw_up in _CN_SUCCESS_VALUES:
+                    norm_status = "completed"
+                elif raw_status in _CN_FAILED_VALUES or raw_up in _CN_FAILED_VALUES:
+                    norm_status = "failed"
+                elif raw_status in _CN_RUNNING_VALUES or raw_up in _CN_RUNNING_VALUES:
+                    norm_status = "running"
+                elif raw_status in _CN_SKIPPED_VALUES or raw_up in _CN_SKIPPED_VALUES:
+                    norm_status = (
+                        "skipped_other"
+                        if (raw_status == "冷却中" or raw_up == "COOLDOWN")
+                        else _classify_cn_skip(row)
+                    )
+                elif raw_status in ("", "待跑", "待执行", "PENDING") or raw_up == "PENDING":
+                    norm_status = "pending"
+                else:
+                    norm_status = "unverified" if source == "accounts_fallback" else "pending"
+            else:
+                raw_status = str(row.get("Status") or "").strip()
+                up = raw_status.upper()
+                skip_reason = str(row.get("SkipReason") or "").strip()
+                cooldown = str(row.get("CooldownUntilUTC") or "").strip()[:10]
+                if skip_reason or (cooldown and date_clean <= cooldown):
+                    norm_status = "skipped_other"
+                elif not up:
+                    norm_status = "pending"
+                elif up in (f"DONE_{date_clean}", f"SUCCESS_{date_clean}"):
+                    norm_status = "completed"
+                elif up in (f"FAILED_{date_clean}", f"PARTIAL_{date_clean}"):
+                    norm_status = "failed"
+                elif up == f"SKIPPED_{date_clean}":
+                    norm_status = "skipped_done"
+                elif up == "RUNNING":
+                    norm_status = "running"
+                elif up in ("DONE", "SUCCESS"):
+                    norm_status = "completed" if source == "daily_csv" else "unverified"
+                elif up in ("FAILED", "PARTIAL"):
+                    norm_status = "failed" if source == "daily_csv" else "unverified"
+                elif up == "SKIPPED":
+                    norm_status = _classify_cn_skip(row) if source == "daily_csv" else "unverified"
+                else:
+                    norm_status = "unverified"
+
+            points_val: Optional[float | int] = None
+            for p_col in ("积分", "Points"):
+                if p_col in fields:
+                    p_raw = str(row.get(p_col) or "").strip()
+                    if p_raw:
+                        try:
+                            fval = float(p_raw)
+                            points_val = int(fval) if fval.is_integer() else round(fval, 4)
+                            break
+                        except ValueError:
+                            pass
+
+            reason_raw = ""
+            for r_col in ("失败原因", "LastError", "SkipReason"):
+                if r_col in fields and str(row.get(r_col) or "").strip():
+                    reason_raw = str(row.get(r_col) or "").strip()
+                    break
+            reason_clean = sanitize_reason_text(reason_raw)
+
+            updated_at = ""
+            for u_col in ("更新时间", "LastRunUTC"):
+                if u_col in fields and str(row.get(u_col) or "").strip():
+                    updated_at = str(row.get(u_col) or "").strip()[:32]
+                    break
+
+            summary["total"] += 1
+            if norm_status in summary:
+                summary[norm_status] += 1
+            if norm_status == "failed" and idx_val is not None:
+                failed_indices.append(idx_val)
+
+            rows_out.append({
+                "index": idx_val,
+                "wallet_masked": wallet_masked,
+                "status": norm_status,
+                "raw_status": raw_status[:32],
+                "points": points_val,
+                "reason": reason_clean,
+                "updated_at": updated_at,
+            })
+
+    dedup_failed = sorted(set(failed_indices))
+    return {
+        "ok": True,
+        "task_id": tid,
+        "date": date_clean,
+        "is_today": bool(is_today),
+        "available": True,
+        "source": source,
+        "rerunnable_failed": source == "daily_csv" and len(dedup_failed) > 0,
+        "rerunnable_selection": bool(is_today and max_index > 0),
+        "max_index": max_index,
+        "snapshot_version": snapshot_version,
+        "summary": summary,
+        "failed_indices": dedup_failed,
+        "failed_range": compress_indices_list(dedup_failed),
+        "rows": rows_out,
+    }
+

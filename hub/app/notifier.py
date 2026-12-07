@@ -20,7 +20,7 @@ async def send_notification(
     full_text = f"{title}\n\n{body}" + (f"\n\n管理面板：{panel_url}" if panel_url else "")
 
     results: dict[str, Any] = {}
-    async with httpx.AsyncClient(timeout=15.0) as client:
+    async with httpx.AsyncClient(timeout=15.0, trust_env=False) as client:
         # 1. Bark (iPhone)
         bark_url = settings.get("bark_url", "").strip().rstrip("/")
         if bark_url:

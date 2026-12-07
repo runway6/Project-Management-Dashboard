@@ -79,14 +79,35 @@ class SettingsUpdate(BaseModel):
     telegram_chat_id: str | None = None
     custom_webhook: str | None = None
     log_retention_days: str | int | None = None
+    billing_auto_gas_sync_enabled: bool | str | None = None
+    billing_auto_gas_sync_minutes: str | int | None = None
+
+
+class AfStructuredRun(BaseModel):
+    action: str | None = None
+    range_spec: str | None = None
+    account_indices: list[int] | None = None
+    workers: int | None = Field(default=None, ge=1, le=64)
+    force_flag: bool | None = None
+    snapshot_version: str | None = None
+    extra_tokens: list[str] | None = None
 
 
 class AfRunRequest(BaseModel):
     override_args: str = ""
+    expected_utc_date: str | None = None
+    client_op_id: str | None = None
+    structured: AfStructuredRun | None = None
 
 
 class AfStopRequest(BaseModel):
     force: bool = False
+    expected_utc_date: str | None = None
+    expected_pid: int | None = None
+
+
+class AfResetTodayRequest(BaseModel):
+    expected_utc_date: str | None = None
 
 
 class AfTaskUpdate(BaseModel):
@@ -97,3 +118,4 @@ class AfTaskUpdate(BaseModel):
     args: str | None = None
     timeout_minutes: int | None = Field(default=None, ge=1, le=1440)
     retry: int | None = Field(default=None, ge=0, le=10)
+    config_etag: str | None = None

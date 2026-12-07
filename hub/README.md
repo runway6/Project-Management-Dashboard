@@ -58,6 +58,8 @@ bash scripts/uninstall_launchagent.sh
 - **macOS**：`bash hub/scripts/setup_cloudflare_tunnel.sh --clipboard`
 - **Windows**：`powershell -File hub\scripts\setup_cloudflare_tunnel_win.ps1 -FromClipboard`（加 `-InstallService` 注册开机自启）
 
+> **反向代理请求头说明**：Hub 对写接口（`POST`/`PUT`/`PATCH`/`DELETE`）启用了基于 `Origin` / `Referer` 与请求主机协议比对的同源 CSRF 校验。Cloudflare Tunnel 默认会自动透传所需头；若自行使用 Nginx / Caddy 等反向代理对外转发，请务必透传 `Host` 与 `X-Forwarded-Proto` 请求头（例如 `proxy_set_header Host $http_host; proxy_set_header X-Forwarded-Proto $scheme;`），否则写操作会返回 `403`。
+
 详细域名托管、Zero Trust 邮箱门禁与 Clash 共存规则，请看根目录 [**`DEPLOY_GUIDE.md`**](../DEPLOY_GUIDE.md)。
 
 ---

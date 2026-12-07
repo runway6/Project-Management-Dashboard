@@ -1,0 +1,89 @@
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #090c12;
+  --bg-surface: #0f141d;
+  --bg-elevated: #141b27;
+  --bg-subtle: #192231;
+  --bg-hover: #1d283a;
+  --bg-terminal: #06090f;
+
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --border-active: #3b82f6;
+
+  --text-primary: #eef2f7;
+  --text-secondary: #98a6b8;
+  --text-muted: #64748b;
+
+  --accent: #3b82f6;
+  --accent-hover: #2563eb;
+  --accent-soft: rgba(59, 130, 246, 0.15);
+
+  --ok: #10b981;
+  --ok-text: #34d399;
+  --ok-soft: rgba(16, 185, 129, 0.14);
+
+  --warn: #f59e0b;
+  --warn-text: #fbbf24;
+  --warn-soft: rgba(245, 158, 11, 0.15);
+
+  --err: #ef4444;
+  --err-text: #f87171;
+  --err-soft: rgba(239, 68, 68, 0.14);
+
+  --track: rgba(255, 255, 255, 0.09);
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --shadow-drawer: -12px 0 36px rgba(0, 0, 0, 0.5);
+  --mark-bg: rgba(245, 158, 11, 0.28);
+  --mark-text: #fde68a;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #f5f7fa;
+  --bg-surface: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-subtle: #f1f5f9;
+  --bg-hover: #e8eef5;
+  --bg-terminal: #f8fafc;
+
+  --border-hairline: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.18);
+  --border-active: #2563eb;
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: rgba(37, 99, 235, 0.11);
+
+  --ok: #059669;
+  --ok-text: #047857;
+  --ok-soft: rgba(5, 150, 105, 0.12);
+
+  --warn: #d97706;
+  --warn-text: #b45309;
+  --warn-soft: rgba(217, 119, 6, 0.12);
+
+  --err: #dc2626;
+  --err-text: #b91c1c;
+  --err-soft: rgba(220, 38, 38, 0.11);
+
+  --track: rgba(15, 23, 42, 0.09);
+  --shadow-popover: 0 10px 28px rgba(15, 23, 42, 0.14);
+  --shadow-drawer: -8px 0 28px rgba(15, 23, 42, 0.12);
+  --mark-bg: rgba(251, 191, 36, 0.35);
+  --mark-text: #78350f;
+}
+
+:root {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --topbar-h: 48px;
+}

@@ -1,9 +1,9 @@
 {
-  "name": "Mac 自动化中控台",
-  "short_name": "Mac中控",
+  "name": "Auto-Factory 自动化中控台",
+  "short_name": "Auto-Factory",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0f172a",
-  "theme_color": "#0f172a",
-  "description": "24小时 Mac 自动化项目调度、Git 同步与登录态管理"
+  "background_color": "#090c12",
+  "theme_color": "#090c12",
+  "description": "Auto-Factory 跨平台自动化调度、进度矩阵、实时日志与扩展任务中控台"
 }

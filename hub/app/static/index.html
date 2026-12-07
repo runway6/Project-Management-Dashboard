@@ -5,572 +5,77 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Mac中控" />
+  <meta name="apple-mobile-web-app-title" content="Auto-Factory" />
   <link rel="manifest" href="/manifest.json" />
-  <title>Mac 自动化中控台 · Auto-Factory</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261126-1" />
+  <title>Auto-Factory 中控台</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("af_theme") || "dark";
+        if (t !== "light" && t !== "dark") t = "dark";
+        document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {
+        document.documentElement.setAttribute("data-theme", "dark");
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/styles/tokens.css?v=20261207-1" />
+  <link rel="stylesheet" href="/static/styles/layout.css?v=20261207-1" />
+  <link rel="stylesheet" href="/static/styles/components.css?v=20261207-1" />
 </head>
 <body>
   <!-- Optional Password Lock Screen -->
-  <div id="lockScreen" class="lock-screen hidden">
+  <div id="lockScreen" class="lock-screen hidden" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
     <div class="lock-card">
-      <h2 style="margin:0;">🔐 Auto-Factory 自动化中控台</h2>
-      <div class="hint">已开启面板密码保护，请输入访问密码</div>
-      <input id="lockPasswordInput" type="password" placeholder="输入面板密码"
-        style="background:#1e293b;border:1px solid #263248;border-radius:10px;padding:10px 12px;color:#fff;font-size:14px;" />
-      <button class="btn btn-primary" onclick="submitLockLogin()">解锁进入</button>
+      <div class="lock-icon" id="lockIconSlot"></div>
+      <h2 id="lockTitle">Auto-Factory 中控台</h2>
+      <p class="muted-text">已启用面板访问密码，请输入后继续操作</p>
+      <input id="lockPasswordInput" class="input" type="password" autocomplete="current-password" placeholder="输入面板密码..." />
+      <button id="lockSubmitBtn" type="button" class="btn btn-primary w-full">解锁进入</button>
     </div>
   </div>
 
-  <div class="container">
-    <!-- Top Mode Switcher -->
-    <nav class="view-switcher">
-      <button class="view-tab active" id="tabAfBtn" onclick="switchMainView('af')">🏭 Auto-Factory（现役项目）</button>
-      <button class="view-tab" id="tabHubBtn" onclick="switchMainView('hub')">🧩 独立扩展项目</button>
-    </nav>
+  <div class="app-shell">
+    <!-- 48px Compact Single-Row Topbar -->
+    <header id="topbar" class="topbar"></header>
 
-    <!-- ============================================================ -->
-    <!-- VIEW 1: AUTO-FACTORY MOBILE CONTROL PLANE                    -->
-    <!-- ============================================================ -->
-    <div id="viewAf">
-      <header class="topbar">
-        <div class="brand">
-          <h1>🏭 Auto-Factory 手机中控</h1>
-          <div class="subtitle" id="afServerMeta">正在读取 Auto-Factory 运行状态...</div>
-        </div>
-        <div class="topbar-actions">
-          <select id="afDateSelect" class="date-picker" onchange="onAfDateChange()" title="切换 UTC 日期查看历史看板"></select>
-          <button class="btn" onclick="loadAfOverview()">🔄 刷新</button>
-          <button class="btn btn-warning" onclick="restartAfScheduler()">♻️ 重启调度器</button>
-          <button class="btn" onclick="openSettingsModal()">⚙️ 设置</button>
-        </div>
-      </header>
-
-      <!-- Auth Warning Banner -->
-      <section id="afAuthBanner" class="auth-banner hidden">
-        <div class="auth-banner-title">🔑 今日日志检测到疑似登录态过期 / 401 异常，建议排查或触发刷新</div>
-        <div id="afAuthBannerList" class="auth-banner-list"></div>
+    <!-- Primary View: Auto-Factory Workstation -->
+    <main id="viewAf" class="workspace">
+      <section class="matrix-section" id="afMatrixSection">
+        <div id="afMatrixToolbar" class="matrix-toolbar"></div>
+        <div id="afMatrixGrid" class="matrix-grid" role="list"></div>
       </section>
 
-      <!-- Active Running Tasks Banner -->
-      <section id="afRunningBanner" class="section-card hidden" style="margin-top:0;margin-bottom:14px;border-color:rgba(59,130,246,0.6);">
-        <div class="section-header" style="margin-bottom:8px;">
-          <h2>🏃 当前正在运行的任务（点击可查看日志或安全停止）</h2>
-          <span class="badge badge-running" id="afConcurrencyBadge">0 / 5 并发</span>
-        </div>
-        <div id="afRunningList" class="run-list"></div>
-      </section>
+      <div
+        id="workspaceSplitter"
+        class="splitter"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="调整矩阵与工作台高度"
+        tabindex="0"
+        title="拖拽或按上下方向键调整工作台高度"
+      >
+        <div class="splitter-grip"></div>
+      </div>
 
-      <!-- KPI Cards -->
-      <section class="stats-grid">
-        <div class="stat-card">
-          <div class="stat-label">启用项目 / 运行中</div>
-          <div class="stat-value"><span id="afStatEnabled">0</span> <span style="font-size:15px;color:#93c5fd;">/ <span id="afStatRunning">0</span></span></div>
-          <div class="stat-sub">总项目：<span id="afStatTotalProj">0</span> · 并发上限 5</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">当日账号完成 / 总计</div>
-          <div class="stat-value" style="color:#6ee7b7;"><span id="afStatAcctOk">0</span><span style="font-size:14px;color:var(--text-muted);"> / <span id="afStatAcctTotal">0</span></span></div>
-          <div class="stat-sub">跳过：<span id="afStatAcctSkip">0</span> · 失败：<span id="afStatAcctFail">0</span></div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">当日项目状态</div>
-          <div class="stat-value" style="font-size:20px;">✅ <span id="afStatProjOk">0</span> &nbsp; ❌ <span id="afStatProjFail" style="color:#fca5a5;">0</span></div>
-          <div class="stat-sub">日期：<span id="afStatDate">--</span> (UTC)</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">登录异常 / 磁盘可用</div>
-          <div class="stat-value" style="font-size:20px;color:#fcd34d;">🔑 <span id="afStatAuthWarn">0</span> &nbsp; <span style="font-size:14px;color:#cbd5e1;" id="afStatDisk">-- GB</span></div>
-          <div class="stat-sub" id="afStatDaemon">调度器检测中...</div>
-        </div>
-      </section>
+      <section id="afWorkbench" class="workbench"></section>
+    </main>
 
-      <!-- Filter Toolbar -->
-      <section class="toolbar">
-        <div class="tabs" id="afFilterTabs">
-          <button class="tab-btn active" data-filter="all">全部</button>
-          <button class="tab-btn" data-filter="running">🟢 运行中</button>
-          <button class="tab-btn" data-filter="failed">❌ 失败</button>
-          <button class="tab-btn" data-filter="auth">🔑 登录异常</button>
-          <button class="tab-btn" data-filter="success">✅ 成功</button>
-          <button class="tab-btn" data-filter="pending">⏳ 待执行</button>
-          <button class="tab-btn" data-filter="disabled">⚪ 已暂停</button>
-        </div>
-        <input id="afSearchInput" class="search-input" placeholder="🔍 搜索项目 ID / 名称..." />
-      </section>
+    <!-- Secondary View: Billing & PnL Ledger -->
+    <main id="viewBilling" class="hub-workspace hidden"></main>
 
-      <!-- Auto-Factory Projects Grid -->
-      <section id="afProjectsGrid" class="projects-grid"></section>
-
-      <!-- System Logs Quick Access -->
-      <section class="section-card">
-        <div class="section-header">
-          <h2>📂 系统与每日看板日志（点击查看）</h2>
-          <span class="hint">安全边界：仅读取 logs/，绝不触碰 config/ 私钥与钱包</span>
-        </div>
-        <div id="afSystemLogsList" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
-      </section>
-    </div>
-
-    <!-- ============================================================ -->
-    <!-- VIEW 2: STANDALONE EXTENSION HUB (Git / Cookie / QR / Daemon)-->
-    <!-- ============================================================ -->
-    <div id="viewHub" class="hidden">
-      <header class="topbar">
-        <div class="brand">
-          <h1>🧩 独立扩展项目中心</h1>
-          <div class="subtitle" id="serverMeta">用于管理 Auto-Factory 之外的独立纯接口 / 24h 常驻 / 扫码重登脚本</div>
-        </div>
-        <div class="topbar-actions">
-          <input id="datePicker" type="date" class="date-picker" title="查看指定日期的项目执行情况" />
-          <button class="btn" onclick="syncAllGit()" id="btnSyncAll">🔄 同步全部 Git</button>
-          <button class="btn" onclick="openSettingsModal()">⚙️ 设置与推送</button>
-          <button class="btn btn-primary" onclick="openProjectModal()">➕ 新增项目</button>
-        </div>
-      </header>
-
-      <section id="authExpiredBanner" class="auth-banner hidden">
-        <div class="auth-banner-title">🔑 以下独立项目登录状态已过期，需要更新凭证或重新登录</div>
-        <div id="authExpiredList" class="auth-banner-list"></div>
-      </section>
-
-      <section class="stats-grid">
-        <div class="stat-card">
-          <div class="stat-label">活跃项目 / 运行中</div>
-          <div class="stat-value"><span id="statEnabled">0</span> <span style="font-size:15px;color:#93c5fd;">/ <span id="statRunning">0</span></span></div>
-          <div class="stat-sub">总项目数：<span id="statTotal">0</span></div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">当日执行总次数</div>
-          <div class="stat-value" id="statDayRuns">0</div>
-          <div class="stat-sub">日期：<span id="statDateLabel">--</span></div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">当日成功次数</div>
-          <div class="stat-value" style="color:#6ee7b7;" id="statDaySuccess">0</div>
-          <div class="stat-sub">稳定运行中</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">待处理告警</div>
-          <div class="stat-value" style="color:#fcd34d;">
-            🔑 <span id="statAuthExpired">0</span> &nbsp; ❌ <span id="statFailed" style="color:#fca5a5;">0</span>
-          </div>
-          <div class="stat-sub">过期 / 最近失败项目数</div>
-        </div>
-      </section>
-
-      <section class="toolbar">
-        <div class="tabs" id="filterTabs">
-          <button class="tab-btn active" data-filter="all">全部</button>
-          <button class="tab-btn" data-filter="auth_expired">🔑 登录过期</button>
-          <button class="tab-btn" data-filter="failed">❌ 报错</button>
-          <button class="tab-btn" data-filter="running">🟢 运行中</button>
-          <button class="tab-btn" data-filter="cron">⏰ 定时</button>
-          <button class="tab-btn" data-filter="daemon">♾️ 常驻</button>
-          <button class="tab-btn" data-filter="archived">📦 已归档</button>
-        </div>
-        <input id="searchInput" class="search-input" placeholder="🔍 搜索项目名 / 分类..." />
-      </section>
-
-      <section id="projectsGrid" class="projects-grid"></section>
-
-      <section class="section-card">
-        <div class="section-header">
-          <h2>📋 当日运行记录（点击查看完整日志）</h2>
-          <button class="btn btn-sm" onclick="loadDashboard()">刷新</button>
-        </div>
-        <div id="recentRunsList" class="run-list"></div>
-      </section>
-    </div>
+    <!-- Tertiary View: Standalone Extension Hub -->
+    <main id="viewHub" class="hub-workspace hidden"></main>
   </div>
 
-  <!-- ============================================================ -->
-  <!-- AUTO-FACTORY MODALS                                          -->
-  <!-- ============================================================ -->
-
-  <!-- Modal AF-1: Run with Temporary Override Args -->
-  <div id="afRunModal" class="modal-backdrop hidden">
-    <div class="modal" style="max-width:560px;">
-      <div class="modal-header">
-        <h3 id="afRunModalTitle">⚡ 临时参数运行</h3>
-        <button class="btn btn-sm" onclick="closeModal('afRunModal')">关闭</button>
-      </div>
-      <div class="modal-body">
-        <input type="hidden" id="afRunTaskId" />
-        <div class="hint">仅本次运行生效，<strong>不会修改</strong> <code>projects.yaml</code> 里的默认配置。留空则按默认参数运行。</div>
-        <div class="form-group">
-          <label>本次运行参数（override-args）</label>
-          <input id="afRunOverrideArgs" placeholder="例如：--auto --action daily --range 1-20 --workers 3" />
-          <div class="cron-presets" id="afRunPresets"></div>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button class="btn" onclick="closeModal('afRunModal')">取消</button>
-        <button class="btn btn-primary" onclick="submitAfOverrideRun()">🚀 立即运行</button>
-      </div>
-    </div>
+  <!-- Right Slide-Over Drawer Host -->
+  <div id="drawerBackdrop" class="drawer-backdrop hidden" aria-hidden="true">
+    <aside id="drawerPanel" class="drawer-panel" role="dialog" aria-modal="true"></aside>
   </div>
 
-  <!-- Modal AF-2: Edit Auto-Factory Task Config -->
-  <div id="afEditModal" class="modal-backdrop hidden">
-    <div class="modal" style="max-width:580px;">
-      <div class="modal-header">
-        <h3 id="afEditModalTitle">✏️ 编辑项目排期与参数</h3>
-        <button class="btn btn-sm" onclick="closeModal('afEditModal')">关闭</button>
-      </div>
-      <div class="modal-body">
-        <input type="hidden" id="afEditId" />
-        <div class="hint">保存后立即原子写入 Mac <code>current/projects.yaml</code>，调度器 20 秒内自动热生效（保留原 Webhook 不变）。注：下次从 Windows 同步全量配置时会以 Windows 为准。</div>
-        <div class="form-grid">
-          <div class="form-group full">
-            <label>项目显示名称</label>
-            <input id="afEditName" />
-          </div>
-          <div class="form-group">
-            <label>每日 UTC 排期（HH:MM）</label>
-            <input id="afEditUtcTime" placeholder="02:00" oninput="updateAfBeijingHint()" />
-            <div class="hint" id="afEditBeijingHint">对应北京时间：--</div>
-          </div>
-          <div class="form-group">
-            <label>超时时间（分钟）</label>
-            <input id="afEditTimeout" type="number" min="1" max="1440" />
-          </div>
-          <div class="form-group">
-            <label>失败自动重试次数</label>
-            <input id="afEditRetry" type="number" min="0" max="10" />
-          </div>
-          <div class="form-group" style="justify-content:center;">
-            <label class="checkbox-row">
-              <input type="checkbox" id="afEditEnabled" />
-              <span style="color:var(--text);">启用每日自动调度</span>
-            </label>
-            <label class="checkbox-row" style="margin-top:6px;">
-              <input type="checkbox" id="afEditArchived" />
-              <span style="color:var(--text);">归档（暂停且折叠）</span>
-            </label>
-          </div>
-          <div class="form-group full">
-            <label>默认启动参数（args）</label>
-            <input id="afEditArgs" />
-          </div>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button class="btn btn-warning" onclick="resetAfTodayState()">🧹 清除今日已跑标记</button>
-        <button class="btn" onclick="closeModal('afEditModal')">取消</button>
-        <button class="btn btn-primary" onclick="saveAfTaskConfig()">💾 保存并热生效</button>
-      </div>
-    </div>
-  </div>
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <!-- Modal AF-3: Auto-Factory Live Log Viewer -->
-  <div id="afLogModal" class="modal-backdrop hidden">
-    <div class="modal" style="max-width:860px;">
-      <div class="modal-header">
-        <h3 id="afLogModalTitle">📜 实时日志</h3>
-        <div style="display:flex;gap:6px;">
-          <button class="btn btn-sm" onclick="refreshAfLog()">🔄 刷新</button>
-          <button class="btn btn-sm" onclick="copyAfLog()">📋 复制</button>
-          <button class="btn btn-sm" onclick="closeAfLogModal()">关闭</button>
-        </div>
-      </div>
-      <div class="modal-body">
-        <div class="log-toolbar">
-          <select id="afLogFileSelect" onchange="refreshAfLog()" style="flex:1;min-width:180px;"></select>
-          <select id="afLogLevel" onchange="refreshAfLog()">
-            <option value="all">全部级别</option>
-            <option value="error">❌ 仅报错</option>
-            <option value="warn">⚠️ 警告+报错</option>
-            <option value="auth">🔑 仅登录/401异常</option>
-          </select>
-          <select id="afLogLines" onchange="refreshAfLog()">
-            <option value="120">最近 120 行</option>
-            <option value="250" selected>最近 250 行</option>
-            <option value="500">最近 500 行</option>
-          </select>
-          <input id="afLogQuery" placeholder="关键字过滤..." onkeydown="if(event.key==='Enter')refreshAfLog()" />
-          <button class="btn btn-sm" onclick="refreshAfLog()">筛选</button>
-        </div>
-        <div id="afLogMeta" class="hint"></div>
-        <div id="afLogBox" class="log-box">加载中...</div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ============================================================ -->
-  <!-- STANDALONE HUB MODALS                                        -->
-  <!-- ============================================================ -->
-
-  <!-- Modal 1: Create / Edit Project -->
-  <div id="projectModal" class="modal-backdrop hidden">
-    <div class="modal">
-      <div class="modal-header">
-        <h3 id="projectModalTitle">➕ 新增独立自动化项目</h3>
-        <button class="btn btn-sm" onclick="closeModal('projectModal')">关闭</button>
-      </div>
-      <div class="modal-body">
-        <input type="hidden" id="pmId" />
-        <div class="form-grid">
-          <div class="form-group">
-            <label>项目名称 *</label>
-            <input id="pmName" placeholder="例如：每日订单拉取" />
-          </div>
-          <div class="form-group">
-            <label>分类标签</label>
-            <input id="pmCategory" placeholder="例如：爬虫 / 运营 / 数据" value="默认" />
-          </div>
-          <div class="form-group full">
-            <label>项目说明</label>
-            <input id="pmDescription" placeholder="简述这个程序干什么、依赖什么账号..." />
-          </div>
-
-          <div class="form-group">
-            <label>运行模式</label>
-            <select id="pmMode" onchange="toggleCronField()">
-              <option value="cron">⏰ 定时任务（Cron）</option>
-              <option value="daemon">♾️ 24小时常驻进程（自动守护重启）</option>
-              <option value="manual">👆 仅手动触发</option>
-            </select>
-          </div>
-          <div class="form-group" id="pmCronWrap">
-            <label>定时规则（5位 Cron：分 时 日 月 周）</label>
-            <input id="pmCron" value="0 9 * * *" placeholder="0 9 * * *" />
-            <div class="cron-presets">
-              <button type="button" class="btn btn-sm" onclick="setCron('*/30 * * * *')">每30分</button>
-              <button type="button" class="btn btn-sm" onclick="setCron('0 * * * *')">每小时</button>
-              <button type="button" class="btn btn-sm" onclick="setCron('0 9 * * *')">每天9点</button>
-              <button type="button" class="btn btn-sm" onclick="setCron('0 9,21 * * *')">早9晚9</button>
-              <button type="button" class="btn btn-sm" onclick="setCron('30 9 * * 1-5')">工作日9:30</button>
-            </div>
-          </div>
-
-          <div class="form-section-title form-group full">💻 执行配置（Mac 原生运行）</div>
-          <div class="form-group">
-            <label>项目目录 *（相对 projects/ 或绝对路径）</label>
-            <input id="pmWorkdir" placeholder="例如：my-repo/order_sync 或 /Users/..." />
-          </div>
-          <div class="form-group">
-            <label>超时时间（秒，常驻模式不限）</label>
-            <input id="pmTimeout" type="number" value="600" min="5" />
-          </div>
-          <div class="form-group full">
-            <label>启动命令 *（推荐用 uv run 隔离每个项目依赖）</label>
-            <input id="pmCommand" placeholder="例如：uv run main.py 或 python3 main.py" />
-          </div>
-
-          <div class="form-section-title form-group full">🔄 Windows → Mac 更新通道（Git 同步，可选）</div>
-          <div class="form-group full">
-            <label>Git 仓库地址（HTTPS 或 SSH）</label>
-            <input id="pmGitUrl" placeholder="例如：https://github.com/你的账号/仓库.git" />
-          </div>
-          <div class="form-group">
-            <label>分支</label>
-            <input id="pmGitBranch" value="main" />
-          </div>
-          <div class="form-group">
-            <label>Git 总仓库目录（多项目共用1个仓库时填，留空则同项目目录）</label>
-            <input id="pmGitRoot" placeholder="例如：my-repo" />
-          </div>
-          <div class="form-group full">
-            <label>同步代码后自动执行（更新依赖，可选）</label>
-            <input id="pmPostSync" placeholder="例如：uv sync 或 uv pip install -r requirements.txt" />
-          </div>
-          <div class="form-group full checkbox-row">
-            <input type="checkbox" id="pmAutoSync" />
-            <label for="pmAutoSync" style="color:var(--text);">每次定时/手动运行前自动先执行一次 Git 拉取更新</label>
-          </div>
-
-          <div class="form-section-title form-group full">🔑 登录态过期检测 & 扫码重登（可选）</div>
-          <div class="form-group">
-            <label>登录过期退出码（默认 41）</label>
-            <input id="pmAuthCode" type="number" value="41" min="1" max="255" />
-          </div>
-          <div class="form-group">
-            <label>过期日志关键词正则（留空用内置规则）</label>
-            <input id="pmAuthPattern" placeholder="例如：401|登录过期|invalid token" />
-          </div>
-          <div class="form-group">
-            <label>重登脚本命令（如生成二维码或拉起登录）</label>
-            <input id="pmReloginCmd" placeholder="例如：uv run relogin.py" />
-          </div>
-          <div class="form-group">
-            <label>二维码图片路径（相对项目目录）</label>
-            <input id="pmQrPath" placeholder="例如：login_qr.png" />
-          </div>
-          <div class="form-group full checkbox-row">
-            <input type="checkbox" id="pmEnabled" checked />
-            <label for="pmEnabled" style="color:var(--text);">启用此项目调度</label>
-          </div>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button class="btn" onclick="closeModal('projectModal')">取消</button>
-        <button class="btn btn-primary" onclick="saveProject()">💾 保存项目</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Modal 2: Auth / Cookie Update & QR Relogin -->
-  <div id="authModal" class="modal-backdrop hidden">
-    <div class="modal">
-      <div class="modal-header">
-        <h3 id="authModalTitle">🔑 凭证管理与重新登录</h3>
-        <button class="btn btn-sm" onclick="closeAuthModal()">关闭</button>
-      </div>
-      <div class="modal-body">
-        <input type="hidden" id="amProjectId" />
-        <div class="tabs">
-          <button class="tab-btn active" id="authTabCookieBtn" onclick="switchAuthTab('cookie')">📋 粘贴 Cookie / 环境变量</button>
-          <button class="tab-btn" id="authTabQrBtn" onclick="switchAuthTab('qr')">📱 扫码 / 脚本重登</button>
-        </div>
-
-        <div id="authTabCookie" style="display:flex;flex-direction:column;gap:12px;">
-          <div class="hint">
-            以下凭证仅保存在本机 <code>data/hub.db</code>（权限 600，绝不进 Git），运行脚本时自动作为环境变量注入。
-          </div>
-          <div id="secretsContainer" style="display:flex;flex-direction:column;gap:8px;"></div>
-          <div>
-            <button type="button" class="btn btn-sm" onclick="addSecretRow('', '')">➕ 添加环境变量（如 COOKIE / TOKEN）</button>
-          </div>
-
-          <div class="form-section-title">📄 同步写入凭证文件（可选，如 cookies.json / .env）</div>
-          <div class="form-group">
-            <label>相对项目目录的文件路径</label>
-            <input id="amFilePath" placeholder="例如：cookies.json 或 .env（不用可留空）" />
-          </div>
-          <div class="form-group">
-            <label>文件内容（保存后自动覆盖写入该文件）</label>
-            <textarea id="amFileContent" placeholder='例如：{"session_id": "..."}'></textarea>
-          </div>
-        </div>
-
-        <div id="authTabQr" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
-          <div class="hint" id="amReloginInfo"></div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;">
-            <button class="btn btn-warning" id="btnTriggerRelogin" onclick="triggerRelogin()">🚀 运行重登脚本</button>
-            <button class="btn" onclick="refreshQrPreview()">🔄 刷新二维码与日志</button>
-          </div>
-          <div id="qrPreviewWrap" class="qr-preview hidden">
-            <img id="qrPreviewImg" alt="登录二维码" />
-            <div class="hint">可长按保存图片或用另一台设备扫码，扫码完成后等待下方日志提示成功</div>
-          </div>
-          <div class="form-group">
-            <label>重登实时日志</label>
-            <div id="reloginLogBox" class="log-box">点击上方「运行重登脚本」开始...</div>
-          </div>
-        </div>
-      </div>
-      <div class="modal-footer" id="authCookieFooter">
-        <button class="btn" onclick="closeAuthModal()">取消</button>
-        <button class="btn" onclick="saveAuth(false)">💾 仅保存凭证</button>
-        <button class="btn btn-success" onclick="saveAuth(true)">✅ 保存并立即重跑验证</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Modal 3: Hub Run History & Live Logs -->
-  <div id="logModal" class="modal-backdrop hidden">
-    <div class="modal" style="max-width:820px;">
-      <div class="modal-header">
-        <h3 id="logModalTitle">📜 运行日志</h3>
-        <div style="display:flex;gap:6px;">
-          <button class="btn btn-sm" onclick="copyCurrentLog()">📋 复制</button>
-          <button class="btn btn-sm" onclick="closeLogModal()">关闭</button>
-        </div>
-      </div>
-      <div class="modal-body">
-        <div class="form-group">
-          <label>选择运行记录</label>
-          <select id="logRunSelect" onchange="loadSelectedRunLog()"></select>
-        </div>
-        <div id="logRunMeta" class="hint"></div>
-        <div id="logContentBox" class="log-box">加载中...</div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Modal 4: Settings & Notifications -->
-  <div id="settingsModal" class="modal-backdrop hidden">
-    <div class="modal">
-      <div class="modal-header">
-        <h3>⚙️ 系统设置与手机推送通知</h3>
-        <button class="btn btn-sm" onclick="closeModal('settingsModal')">关闭</button>
-      </div>
-      <div class="modal-body">
-        <div class="form-grid">
-          <div class="form-group full">
-            <label>你的外网访问域名（用于推送消息附带直达链接）</label>
-            <input id="stPanelUrl" placeholder="例如：https://panel.your-domain.com" />
-          </div>
-          <div class="form-group">
-            <label>可选面板访问密码（已用 Cloudflare Zero Trust 可留空）</label>
-            <input id="stPanelPassword" type="password" placeholder="留空表示不启用二次密码" />
-          </div>
-          <div class="form-group">
-            <label>Git 全局自动定时拉取（分钟，0=关闭）</label>
-            <input id="stAutoGitMins" type="number" min="0" value="0" />
-          </div>
-          <div class="form-group">
-            <label>每日日报发送时间（HH:MM）</label>
-            <input id="stDailyTime" placeholder="21:00" value="21:00" />
-          </div>
-          <div class="form-group">
-            <label>日志保留天数</label>
-            <input id="stRetention" type="number" min="1" value="14" />
-          </div>
-          <div class="form-group full checkbox-row">
-            <input type="checkbox" id="stDailyEnabled" />
-            <label for="stDailyEnabled" style="color:var(--text);">开启每日项目运行日报推送</label>
-          </div>
-          <div class="form-group full checkbox-row">
-            <input type="checkbox" id="stNotifyAuth" />
-            <label for="stNotifyAuth" style="color:var(--text);">🔑 检测到登录过期时立即推送手机告警</label>
-          </div>
-          <div class="form-group full checkbox-row">
-            <input type="checkbox" id="stNotifyFail" />
-            <label for="stNotifyFail" style="color:var(--text);">❌ 任务执行失败时立即推送告警</label>
-          </div>
-
-          <div class="form-section-title form-group full">📲 推送通道（填任意一个或多个即可生效）</div>
-          <div class="form-group full">
-            <label>Bark 推送地址（iPhone 极力推荐，零延迟）</label>
-            <input id="stBark" placeholder="例如：https://api.day.app/你的Key" />
-          </div>
-          <div class="form-group full">
-            <label>飞书群机器人 Webhook</label>
-            <input id="stFeishu" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." />
-          </div>
-          <div class="form-group full">
-            <label>企业微信群机器人 Webhook</label>
-            <input id="stWecom" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..." />
-          </div>
-          <div class="form-group full">
-            <label>钉钉群机器人 Webhook</label>
-            <input id="stDingtalk" placeholder="https://oapi.dingtalk.com/robot/send?access_token=..." />
-          </div>
-          <div class="form-group">
-            <label>Telegram Bot Token</label>
-            <input id="stTgToken" placeholder="123456:ABC..." />
-          </div>
-          <div class="form-group">
-            <label>Telegram Chat ID</label>
-            <input id="stTgChat" placeholder="你的数字 Chat ID" />
-          </div>
-          <div class="form-group full">
-            <label>自定义 Webhook（POST JSON）</label>
-            <input id="stCustom" placeholder="https://..." />
-          </div>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button class="btn" onclick="sendTestNotify()">🔔 测试推送</button>
-        <button class="btn" onclick="sendDailyReportNow()">📊 立即发今日日报</button>
-        <button class="btn btn-primary" onclick="saveSettings()">💾 保存设置</button>
-      </div>
-    </div>
-  </div>
-
-  <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261126-1"></script>
+  <script type="module" src="/static/js/main.js?v=20261207-1"></script>
 </body>
 </html>

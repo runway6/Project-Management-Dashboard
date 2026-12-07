@@ -24,6 +24,10 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "telegram_chat_id": "",
     "custom_webhook": "",
     "log_retention_days": "14",
+    "billing_display_currency": "USD",
+    "billing_default_fx_usdcny": "6.6740",
+    "billing_auto_gas_sync_enabled": "false",
+    "billing_auto_gas_sync_minutes": "720",
 }
 
 
@@ -94,13 +98,261 @@ def init_db() -> None:
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS billing_projects (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_kind TEXT NOT NULL DEFAULT 'manual',
+                instance_id TEXT NOT NULL DEFAULT 'local',
+                source_key TEXT NOT NULL DEFAULT '',
+                display_name TEXT NOT NULL,
+                network TEXT NOT NULL DEFAULT 'BSC',
+                gas_symbol TEXT NOT NULL DEFAULT 'BNB',
+                stage TEXT NOT NULL DEFAULT 'farming',
+                note TEXT NOT NULL DEFAULT '',
+                archived_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_billing_projects_af
+                ON billing_projects(instance_id, source_key)
+                WHERE source_kind = 'af' AND source_key != '';
+
+            CREATE TABLE IF NOT EXISTS billing_quotes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                base_asset TEXT NOT NULL,
+                quote_currency TEXT NOT NULL,
+                rate TEXT NOT NULL,
+                quoted_at TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'manual',
+                recorded_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_billing_quotes_lookup
+                ON billing_quotes(base_asset, quote_currency, quoted_at DESC, id DESC);
+
+            CREATE TABLE IF NOT EXISTS billing_entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id INTEGER NOT NULL REFERENCES billing_projects(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT '',
+                occurred_at_utc TEXT NOT NULL,
+                recorded_at TEXT NOT NULL,
+                asset_key TEXT NOT NULL,
+                amount_raw TEXT NOT NULL,
+                decimals INTEGER NOT NULL DEFAULT 8,
+                price_quote_id INTEGER REFERENCES billing_quotes(id),
+                fx_quote_id INTEGER REFERENCES billing_quotes(id),
+                amount_usd TEXT NOT NULL,
+                amount_cny TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'manual',
+                status TEXT NOT NULL DEFAULT 'confirmed',
+                network_id TEXT NOT NULL DEFAULT '',
+                tx_id TEXT NOT NULL DEFAULT '',
+                operation_id TEXT NOT NULL UNIQUE,
+                reverses_id INTEGER REFERENCES billing_entries(id),
+                is_reversed INTEGER NOT NULL DEFAULT 0,
+                fee_wei TEXT NOT NULL DEFAULT '',
+                block_hash TEXT NOT NULL DEFAULT '',
+                from_address TEXT NOT NULL DEFAULT '',
+                exec_status TEXT NOT NULL DEFAULT '',
+                linked_val_project_id INTEGER,
+                linked_val_scope TEXT NOT NULL DEFAULT '',
+                linked_val_delta_qty TEXT NOT NULL DEFAULT '',
+                note TEXT NOT NULL DEFAULT ''
+            );
+
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_billing_entries_gas_tx
+                ON billing_entries(network_id, tx_id)
+                WHERE kind = 'gas' AND reverses_id IS NULL AND is_reversed = 0 AND tx_id != '' AND network_id != '';
+
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_billing_entries_reverses_id
+                ON billing_entries(reverses_id)
+                WHERE reverses_id IS NOT NULL;
+
+            CREATE TABLE IF NOT EXISTS billing_tx_suppressions (
+                network_id TEXT NOT NULL,
+                tx_id TEXT NOT NULL,
+                suppressed_at TEXT NOT NULL,
+                reason TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (network_id, tx_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_billing_entries_proj_time
+                ON billing_entries(project_id, occurred_at_utc DESC, id DESC);
+
+            CREATE INDEX IF NOT EXISTS idx_billing_entries_time
+                ON billing_entries(occurred_at_utc DESC, id DESC);
+
+            CREATE TABLE IF NOT EXISTS billing_valuations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id INTEGER REFERENCES billing_projects(id) ON DELETE SET NULL,
+                category TEXT NOT NULL DEFAULT '',
+                scope_id TEXT NOT NULL,
+                label TEXT NOT NULL DEFAULT '',
+                effective_at TEXT NOT NULL,
+                revision INTEGER NOT NULL DEFAULT 1,
+                quantity TEXT NOT NULL,
+                unit_price TEXT NOT NULL,
+                currency TEXT NOT NULL DEFAULT 'USD',
+                quote_id INTEGER REFERENCES billing_quotes(id),
+                value_usd TEXT NOT NULL,
+                value_cny TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'holding',
+                reason TEXT NOT NULL DEFAULT '',
+                recorded_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_billing_valuations_scope
+                ON billing_valuations(scope_id, effective_at DESC, revision DESC, id DESC);
             """
         )
         for k, v in DEFAULT_SETTINGS.items():
             conn.execute(
                 "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v)
             )
+        quote_count = conn.execute("SELECT COUNT(*) FROM billing_quotes").fetchone()[0]
+        if quote_count == 0:
+            now_utc = config.local_now_iso()
+            seed_quotes = (
+                ("USD", "CNY", "6.67400000"),
+                ("BNB", "USD", "460.32000000"),
+                ("ETH", "USD", "1447.33000000"),
+                ("SOL", "USD", "61.11000000"),
+                ("USDT", "USD", "1.00000000"),
+                ("USDC", "USD", "1.00000000"),
+                ("USD", "USD", "1.00000000"),
+            )
+            for base_asset, quote_curr, rate in seed_quotes:
+                conn.execute(
+                    """
+                    INSERT INTO billing_quotes
+                        (base_asset, quote_currency, rate, quoted_at, source, recorded_at)
+                    VALUES (?, ?, ?, ?, 'default', ?)
+                    """,
+                    (base_asset, quote_curr, rate, "1970-01-01T00:00:00Z", now_utc),
+                )
         conn.commit()
+
+        # 增量补齐 billing_entries 阶段2/冲销联动扩展列
+        entry_cols = {r["name"] for r in conn.execute("PRAGMA table_info(billing_entries)").fetchall()}
+        extra_entry_cols = (
+            ("fee_wei", "TEXT NOT NULL DEFAULT ''"),
+            ("block_hash", "TEXT NOT NULL DEFAULT ''"),
+            ("from_address", "TEXT NOT NULL DEFAULT ''"),
+            ("exec_status", "TEXT NOT NULL DEFAULT ''"),
+            ("linked_val_project_id", "INTEGER"),
+            ("linked_val_scope", "TEXT NOT NULL DEFAULT ''"),
+            ("linked_val_delta_qty", "TEXT NOT NULL DEFAULT ''"),
+        )
+        for col_name, col_ddl in extra_entry_cols:
+            if col_name not in entry_cols:
+                conn.execute(f"ALTER TABLE billing_entries ADD COLUMN {col_name} {col_ddl}")
+        conn.commit()
+
+        # 原子迁移旧版 billing_valuations（支持 project_id 可空、category 与异常中断恢复）
+        has_old_tbl = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='billing_valuations_old'"
+        ).fetchone() is not None
+        val_cols = {r["name"]: r for r in conn.execute("PRAGMA table_info(billing_valuations)").fetchall()}
+        need_val_migrate = (
+            has_old_tbl
+            or ("project_id" in val_cols and int(val_cols["project_id"]["notnull"] or 0) == 1)
+            or ("category" not in val_cols)
+        )
+        if need_val_migrate:
+            conn.commit()
+            conn.execute("PRAGMA foreign_keys=OFF;")
+            try:
+                conn.execute("BEGIN IMMEDIATE;")
+                cur_cnt = int(conn.execute("SELECT COUNT(*) FROM billing_valuations").fetchone()[0] or 0)
+                if has_old_tbl and cur_cnt == 0:
+                    old_cols = {r["name"] for r in conn.execute("PRAGMA table_info(billing_valuations_old)").fetchall()}
+                    old_cnt = int(conn.execute("SELECT COUNT(*) FROM billing_valuations_old").fetchone()[0] or 0)
+                    cat_expr = "category" if "category" in old_cols else "''"
+                    conn.execute(
+                        f"""
+                        INSERT INTO billing_valuations (
+                            id, project_id, category, scope_id, label, effective_at, revision,
+                            quantity, unit_price, currency, quote_id,
+                            value_usd, value_cny, status, reason, recorded_at
+                        )
+                        SELECT
+                            id, project_id, {cat_expr}, scope_id, label, effective_at, revision,
+                            quantity, unit_price, currency, quote_id,
+                            value_usd, value_cny, status, reason, recorded_at
+                        FROM billing_valuations_old
+                        """
+                    )
+                    new_cnt = int(conn.execute("SELECT COUNT(*) FROM billing_valuations").fetchone()[0] or 0)
+                    if new_cnt != old_cnt:
+                        raise RuntimeError(f"billing_valuations 恢复行数不一致: {new_cnt} != {old_cnt}")
+                    conn.execute("DROP TABLE billing_valuations_old;")
+                elif (
+                    ("project_id" in val_cols and int(val_cols["project_id"]["notnull"] or 0) == 1)
+                    or ("category" not in val_cols)
+                ):
+                    if has_old_tbl:
+                        raise RuntimeError("存在未清理的 billing_valuations_old 且主表非空，中止迁移")
+                    has_cat = "category" in val_cols
+                    cat_expr = "category" if has_cat else "''"
+                    old_cnt = int(conn.execute("SELECT COUNT(*) FROM billing_valuations").fetchone()[0] or 0)
+                    conn.execute("ALTER TABLE billing_valuations RENAME TO billing_valuations_old;")
+                    conn.execute(
+                        """
+                        CREATE TABLE billing_valuations (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            project_id INTEGER REFERENCES billing_projects(id) ON DELETE SET NULL,
+                            category TEXT NOT NULL DEFAULT '',
+                            scope_id TEXT NOT NULL,
+                            label TEXT NOT NULL DEFAULT '',
+                            effective_at TEXT NOT NULL,
+                            revision INTEGER NOT NULL DEFAULT 1,
+                            quantity TEXT NOT NULL,
+                            unit_price TEXT NOT NULL,
+                            currency TEXT NOT NULL DEFAULT 'USD',
+                            quote_id INTEGER REFERENCES billing_quotes(id),
+                            value_usd TEXT NOT NULL,
+                            value_cny TEXT NOT NULL,
+                            status TEXT NOT NULL DEFAULT 'holding',
+                            reason TEXT NOT NULL DEFAULT '',
+                            recorded_at TEXT NOT NULL
+                        )
+                        """
+                    )
+                    conn.execute(
+                        f"""
+                        INSERT INTO billing_valuations (
+                            id, project_id, category, scope_id, label, effective_at, revision,
+                            quantity, unit_price, currency, quote_id,
+                            value_usd, value_cny, status, reason, recorded_at
+                        )
+                        SELECT
+                            id, project_id, {cat_expr}, scope_id, label, effective_at, revision,
+                            quantity, unit_price, currency, quote_id,
+                            value_usd, value_cny, status, reason, recorded_at
+                        FROM billing_valuations_old
+                        """
+                    )
+                    new_cnt = int(conn.execute("SELECT COUNT(*) FROM billing_valuations").fetchone()[0] or 0)
+                    if new_cnt != old_cnt:
+                        raise RuntimeError(f"billing_valuations 迁移行数不一致: {new_cnt} != {old_cnt}")
+                    fk_bad = conn.execute("PRAGMA foreign_key_check(billing_valuations)").fetchall()
+                    if fk_bad:
+                        raise RuntimeError(f"billing_valuations 外键校验失败: {len(fk_bad)} 条")
+                    conn.execute("DROP TABLE billing_valuations_old;")
+                    conn.execute(
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_billing_valuations_scope
+                            ON billing_valuations(scope_id, effective_at DESC, revision DESC, id DESC)
+                        """
+                    )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.execute("PRAGMA foreign_keys=ON;")
 
     if config.DB_PATH.exists():
         try:

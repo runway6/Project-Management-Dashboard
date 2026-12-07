@@ -37,6 +37,14 @@ class HubScheduler:
     async def _run_scheduled_project(self, project_id: int) -> None:
         await runner.run_once(project_id, trigger_type="cron")
 
+    async def _run_auto_gas_sync(self) -> None:
+        try:
+            from app import billing_rpc
+
+            await asyncio.to_thread(billing_rpc.sync_all_mainnet_projects_gas, trigger="auto")
+        except Exception:
+            pass
+
     async def reload_project(self, project_id: int) -> None:
         job_id = self._job_id(project_id)
         if self.scheduler.get_job(job_id):
@@ -87,7 +95,7 @@ class HubScheduler:
         tz = config.local_now().tzinfo
 
         # 1. Daily summary report job
-        for jid in ("sys_daily_report", "sys_git_sync", "sys_log_cleanup"):
+        for jid in ("sys_daily_report", "sys_git_sync", "sys_log_cleanup", "sys_billing_gas_sync"):
             if self.scheduler.get_job(jid):
                 self.scheduler.remove_job(jid)
 
@@ -130,6 +138,31 @@ class HubScheduler:
             id="sys_log_cleanup",
             replace_existing=True,
         )
+
+        # 4. Periodic auto Gas sync for real mainnet projects (opt-in by default for privacy)
+        gas_sync_enabled = str(settings.get("billing_auto_gas_sync_enabled") or "false").strip().lower() == "true"
+        try:
+            gas_sync_mins = int(settings.get("billing_auto_gas_sync_minutes") or "0")
+        except ValueError:
+            gas_sync_mins = 720
+        if gas_sync_enabled and gas_sync_mins > 0:
+            eff_mins = max(15, min(1440, gas_sync_mins))
+            self.scheduler.add_job(
+                self._run_auto_gas_sync,
+                trigger=IntervalTrigger(minutes=eff_mins, timezone=tz),
+                id="sys_billing_gas_sync",
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+                misfire_grace_time=300,
+            )
+
+    def get_system_job_next_run_iso(self, job_id: str) -> str | None:
+        job = self.scheduler.get_job(job_id)
+        if not job or not job.next_run_time:
+            return None
+        dt: datetime = job.next_run_time
+        return dt.isoformat(timespec="seconds")
 
     def get_next_run_iso(self, project_id: int) -> str | None:
         job = self.scheduler.get_job(self._job_id(project_id))
