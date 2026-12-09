@@ -21,29 +21,33 @@
     }
     * { box-sizing: border-box; }
     body {
-      margin: 0; padding: 18px;
+      margin: 0; padding: 12px 16px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 15px;
       background: radial-gradient(circle at top right, #14233d 0%, var(--bg) 52%);
       color: var(--text);
-      line-height: 1.5;
+      line-height: 1.55;
     }
-    .wrap { max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .wrap { max-width: min(2360px, 97vw); width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
     .topbar {
       background: var(--card); border: 1px solid var(--border); border-radius: 14px;
-      padding: 14px 18px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+      padding: 16px 20px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
     }
-    .brand { display: flex; flex-direction: column; gap: 4px; }
+    .brand { display: flex; flex-direction: column; gap: 5px; }
     .brand-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .brand h1 { margin: 0; font-size: 19px; font-weight: 700; }
+    .brand h1 { margin: 0; font-size: 22px; font-weight: 700; }
     .capsule {
-      font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border);
+      font-size: 13.5px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border);
       background: var(--card2); color: var(--muted); display: inline-flex; align-items: center; gap: 6px;
     }
     .capsule.ok { border-color: rgba(34,197,94,0.4); color: #4ade80; background: rgba(34,197,94,0.1); }
+    .capsule.warn { border-color: rgba(245,158,11,0.45); color: #fcd34d; background: rgba(245,158,11,0.12); }
     .capsule.off { border-color: rgba(239,68,68,0.4); color: #f87171; background: rgba(239,68,68,0.1); }
+    .capsule.clickable { cursor: pointer; transition: border-color 0.15s, background 0.15s, color 0.15s; }
+    .capsule.clickable:hover { border-color: var(--accent); color: #fff; }
     .btn {
       background: var(--card2); color: var(--text); border: 1px solid var(--border);
-      border-radius: 8px; padding: 7px 13px; font-size: 12px; cursor: pointer; font-weight: 500;
+      border-radius: 8px; padding: 8px 14px; font-size: 13.5px; cursor: pointer; font-weight: 500;
       transition: all 0.15s;
     }
     .btn:hover { border-color: var(--accent); color: #fff; }
@@ -60,11 +64,13 @@
     .btn.synced:hover { background: rgba(34,197,94,0.24); color: #fff; }
     .btn.active { background: rgba(56,189,248,0.18); border-color: var(--accent); color: var(--accent); }
     .btn.err-active { background: rgba(239,68,68,0.22); border-color: var(--red); color: #fca5a5; }
-    .btn-sm { padding: 4px 9px; font-size: 11px; }
+    .btn.warn-active { background: rgba(245,158,11,0.22); border-color: var(--yellow); color: #fde68a; }
+    .btn.auth-active { background: rgba(167,139,250,0.22); border-color: var(--purple); color: #ede9fe; }
+    .btn-sm { padding: 5px 10px; font-size: 12.5px; }
 
     .banner {
-      border-radius: 12px; padding: 11px 16px; display: flex; flex-wrap: wrap;
-      justify-content: space-between; align-items: center; gap: 10px; font-size: 13px;
+      border-radius: 12px; padding: 12px 18px; display: flex; flex-wrap: wrap;
+      justify-content: space-between; align-items: center; gap: 10px; font-size: 14.5px;
     }
     .banner.warn { background: rgba(245,158,11,0.13); border: 1px solid rgba(245,158,11,0.45); color: #fde68a; }
     .banner.run { background: linear-gradient(90deg, rgba(34,197,94,0.16), rgba(56,189,248,0.1)); border: 1px solid rgba(34,197,94,0.45); color: #dcfce7; }
@@ -73,8 +79,8 @@
     .banner.info { background: rgba(56,189,248,0.14); border: 1px solid rgba(56,189,248,0.48); color: #e0f2fe; }
     .banner.queue { background: rgba(167,139,250,0.14); border: 1px solid rgba(167,139,250,0.52); color: #ede9fe; }
     .banner.idle { background: var(--card); border: 1px solid var(--border); color: var(--muted); }
-    .sync-steps { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; font-size: 11px; }
-    .sync-step { padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(148,163,184,0.28); color: #94a3b8; }
+    .sync-steps { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; font-size: 12.5px; }
+    .sync-step { padding: 2px 9px; border-radius: 999px; border: 1px solid rgba(148,163,184,0.28); color: #94a3b8; }
     .sync-step.done { border-color: rgba(34,197,94,0.5); color: #86efac; background: rgba(34,197,94,0.12); }
     .sync-step.now { border-color: rgba(56,189,248,0.65); color: #e0f2fe; background: rgba(56,189,248,0.22); font-weight: 600; }
     .dot {
@@ -84,106 +90,103 @@
     @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
     /* 日报统计总览卡片 */
-    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
     @media (max-width: 980px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     @media (max-width: 560px) { .kpi-grid { grid-template-columns: 1fr; } }
     .kpi-card {
-      background: var(--card2); border: 1px solid var(--border); border-radius: 12px; padding: 13px 15px;
-      display: flex; flex-direction: column; gap: 6px;
+      background: var(--card2); border: 1px solid var(--border); border-radius: 12px; padding: 15px 18px;
+      display: flex; flex-direction: column; gap: 7px;
     }
-    .kpi-label { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
-    .kpi-val { font-size: 21px; font-weight: 700; color: #fff; font-family: var(--mono); }
-    .kpi-sub { font-size: 12px; color: var(--muted); }
-    .pbar { width: 100%; height: 7px; border-radius: 999px; background: #0a101a; border: 1px solid var(--border); overflow: hidden; }
+    .kpi-label { font-size: 13.5px; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
+    .kpi-val { font-size: 25px; font-weight: 700; color: #fff; font-family: var(--mono); }
+    .kpi-sub { font-size: 13.5px; color: var(--muted); }
+    .pbar { width: 100%; height: 8px; border-radius: 999px; background: #0a101a; border: 1px solid var(--border); overflow: hidden; }
     .pbar-fill { height: 100%; background: linear-gradient(90deg, #38bdf8, #22c55e); border-radius: 999px; transition: width 0.3s; }
-    .pbar-sm { height: 5px; margin: 4px 0 3px; }
+    .pbar-sm { height: 6px; margin: 4px 0 3px; }
 
     .section {
-      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px;
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px;
     }
     .sec-head {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px;
     }
-    .sec-title { font-size: 15px; font-weight: 600; margin: 0; }
-    .sub-muted { font-size: 12px; color: var(--muted); }
+    .sec-title { font-size: 17px; font-weight: 600; margin: 0; }
+    .sub-muted { font-size: 13.5px; color: var(--muted); }
 
     .tl-scale {
-      display: flex; justify-content: space-between; font-size: 11px; color: var(--muted);
-      padding: 0 2px 4px; font-family: var(--mono);
+      display: flex; justify-content: space-between; font-size: 12.5px; color: var(--muted);
+      padding: 0 2px 5px; font-family: var(--mono);
     }
     .tl-track {
       position: relative; background: #0c1421; border: 1px solid var(--border);
-      border-radius: 10px; min-height: 62px; padding: 10px 0; overflow: hidden;
+      border-radius: 10px; min-height: 68px; padding: 10px 0; overflow: hidden;
     }
     .tl-grid-line { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255,255,255,0.06); pointer-events: none; }
     .tl-report-line { position: absolute; top: 0; bottom: 0; border-left: 1.5px dashed var(--yellow); z-index: 2; pointer-events: none; }
     .tl-report-tag {
-      position: absolute; top: 2px; font-size: 10px; color: var(--yellow); background: rgba(9,14,23,0.9);
-      padding: 1px 5px; border-radius: 4px; transform: translateX(-50%); white-space: nowrap;
+      position: absolute; top: 2px; font-size: 11.5px; color: var(--yellow); background: rgba(9,14,23,0.9);
+      padding: 1px 6px; border-radius: 4px; transform: translateX(-50%); white-space: nowrap;
     }
-    .tl-row { position: relative; height: 28px; margin: 4px 0; }
+    .tl-row { position: relative; height: 32px; margin: 4px 0; }
     .tl-bar {
-      position: absolute; top: 2px; height: 24px; border-radius: 6px; padding: 0 9px;
-      font-size: 11px; font-weight: 600; color: #07101d; display: flex; align-items: center;
+      position: absolute; top: 2px; height: 27px; border-radius: 6px; padding: 0 10px;
+      font-size: 12.5px; font-weight: 600; color: #07101d; display: flex; align-items: center;
       overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer;
       box-shadow: 0 2px 8px rgba(0,0,0,0.35);
     }
     .tl-bar:hover { filter: brightness(1.08); }
     .tl-alert {
-      margin-top: 8px; padding: 8px 12px; border-radius: 8px; font-size: 12px;
+      margin-top: 8px; padding: 9px 13px; border-radius: 8px; font-size: 13.5px;
       background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.35); color: #fcd34d;
     }
-    .tl-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+    .tl-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; font-size: 13.5px; color: var(--muted); }
 
     .table-wrap { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
-    th { color: var(--muted); font-weight: 500; font-size: 12px; white-space: nowrap; }
+    table { width: 100%; border-collapse: collapse; font-size: 15px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th { color: var(--muted); font-weight: 500; font-size: 13.5px; white-space: nowrap; }
     tr.row-selected { background: rgba(56, 189, 248, 0.08); }
     tr.row-selected td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
     .proj-link { cursor: pointer; font-weight: 600; color: #fff; text-decoration: none; }
     .proj-link:hover { color: var(--accent); text-decoration: underline; }
-    .mono { font-family: var(--mono); font-size: 12px; }
-    .pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; white-space: nowrap; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
+    .mono { font-family: var(--mono); font-size: 13.5px; }
+    .pill { font-size: 12.5px; padding: 3px 9px; border-radius: 999px; white-space: nowrap; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
     .pill.on { background: rgba(34,197,94,0.15); color: #4ade80; }
     .pill.off { background: rgba(142,161,189,0.15); color: var(--muted); }
     .pill.arch { background: rgba(167,139,250,0.15); color: var(--purple); }
     .pill.run { background: rgba(56,189,248,0.18); color: #38bdf8; }
     .pill.warn { background: rgba(245,158,11,0.18); color: #fbbf24; }
     .pill.fail, .pill.err { background: rgba(239,68,68,0.16); color: #f87171; }
-    .pbar-dual { display: flex; width: 100%; height: 5px; margin: 5px 0 4px; border-radius: 999px; background: #0a101a; border: 1px solid var(--border); overflow: hidden; }
+    .pbar-dual { display: flex; width: 100%; height: 6px; margin: 6px 0 5px; border-radius: 999px; background: #0a101a; border: 1px solid var(--border); overflow: hidden; }
     .pbar-seg-ok { height: 100%; background: linear-gradient(90deg, #38bdf8, #22c55e); transition: width 0.3s; }
     .pbar-seg-fail { height: 100%; background: #ef4444; transition: width 0.3s; }
-    .prog-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-    .prog-num { font-family: var(--mono); font-weight: 700; font-size: 13px; color: #f8fafc; }
-    .prog-pct { font-family: var(--mono); font-size: 12px; color: #94a3b8; }
-    .prog-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
+    .prog-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .prog-num { font-family: var(--mono); font-weight: 700; font-size: 15px; color: #f8fafc; }
+    .prog-pct { font-family: var(--mono); font-size: 13.5px; color: #94a3b8; }
+    .prog-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
     .prog-meta .m-fail { color: #f87171; font-weight: 600; }
     .prog-meta .m-run { color: #38bdf8; font-weight: 600; }
     .prog-meta .m-ok { color: #4ade80; }
-    .arg-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+    .arg-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 5px; }
     .arg-tag {
-      font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius: 5px;
+      font-family: var(--mono); font-size: 12.5px; padding: 2px 7px; border-radius: 5px;
       background: rgba(148,163,184,0.1); border: 1px solid rgba(148,163,184,0.2); color: #cbd5e1; white-space: nowrap;
     }
     .arg-tag.act { background: rgba(56,189,248,0.12); border-color: rgba(56,189,248,0.28); color: #7dd3fc; }
     .arg-tag.proxy-pool { background: rgba(34,197,94,0.10); border-color: rgba(34,197,94,0.28); color: #86efac; }
     .arg-tag.proxy-dyn { background: rgba(245,158,11,0.14); border-color: rgba(245,158,11,0.36); color: #fcd34d; }
     .arg-tag.proxy-direct { background: rgba(148,163,184,0.12); border-color: rgba(148,163,184,0.28); color: #cbd5e1; }
-    .act-cell { display: flex; flex-direction: column; gap: 4px; min-width: 175px; }
-    .act-row { display: flex; gap: 4px; flex-wrap: nowrap; }
-    .err-snippet {
-      margin-top: 3px; font-size: 11px; color: #fca5a5; max-width: 300px;
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
-      opacity: 0.9;
+    .act-cell { display: flex; flex-direction: column; gap: 5px; min-width: 210px; }
+    .act-row { display: flex; gap: 5px; flex-wrap: nowrap; }
+    @media (min-width: 1760px) {
+      .act-cell { flex-direction: row; align-items: center; min-width: auto; }
     }
-    .err-snippet:hover { opacity: 1; text-decoration: underline; }
 
     /* 日志分组标签与搜索工具栏 */
-    .log-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .log-tabs { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 10px; }
     .log-tab {
       background: #0c1421; color: var(--muted); border: 1px solid var(--border);
-      border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer;
+      border-radius: 999px; padding: 6px 13px; font-size: 13.5px; cursor: pointer;
       display: inline-flex; align-items: center; gap: 6px; transition: all 0.15s;
     }
     .log-tab:hover { border-color: var(--accent); color: var(--text); }
@@ -192,13 +195,13 @@
 
     select, input, textarea {
       background: #0c1421; color: var(--text); border: 1px solid var(--border);
-      border-radius: 8px; padding: 6px 10px; font-size: 12px; outline: none;
+      border-radius: 8px; padding: 7px 11px; font-size: 13.5px; outline: none;
     }
     select:focus, input:focus { border-color: var(--accent); }
     pre.log-box {
-      margin: 0; padding: 12px; background: #060a11; border: 1px solid var(--border);
-      border-radius: 10px; font-family: var(--mono); font-size: 12px; line-height: 1.52;
-      color: #cfe0f5; height: 380px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+      margin: 0; padding: 14px; background: #060a11; border: 1px solid var(--border);
+      border-radius: 10px; font-family: var(--mono); font-size: 13.5px; line-height: 1.58;
+      color: #cfe0f5; height: clamp(420px, 48vh, 700px); overflow: auto; white-space: pre-wrap; word-break: break-word;
     }
     .lg-line { display: block; padding: 0 2px; border-radius: 3px; }
     .lg-line:hover { background: rgba(148, 163, 184, 0.08); }
@@ -218,22 +221,77 @@
     .modal-mask.open { display: flex; }
     .modal {
       background: var(--card); border: 1px solid var(--border); border-radius: 14px;
-      width: 100%; max-width: 560px; padding: 18px 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.6);
+      width: 100%; max-width: 600px; padding: 20px 22px; box-shadow: 0 20px 50px rgba(0,0,0,0.6);
       max-height: 92vh; overflow-y: auto;
     }
-    .modal h3 { margin: 0 0 14px; font-size: 16px; }
-    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+    .modal h3 { margin: 0 0 14px; font-size: 18px; }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
     .form-full { grid-column: 1 / -1; }
-    .field { display: flex; flex-direction: column; gap: 4px; }
-    .field label { font-size: 12px; color: var(--muted); }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 13.5px; color: var(--muted); }
     .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    .acct-modal { max-width: 1020px; }
+    .acct-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .acct-filters { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .acct-table-wrap { max-height: 55vh; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; background: #0c1421; }
+    .acct-table-wrap th { position: sticky; top: 0; background: #111928; z-index: 2; }
+    .acct-reason { max-width: 320px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 13.5px; }
+    .pool-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+    .pool-stat { background: #0c1421; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+    .pool-stat-label { font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
+    .pool-stat-val { font-size: 20px; font-weight: 700; font-family: var(--mono); color: #f8fafc; }
+    .gas-main { font-family: var(--mono); font-weight: 700; font-size: 15px; color: #fcd34d; }
+    .gas-sub { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+    .gas-est-tag {
+      display: inline-block; font-size: 10.5px; font-weight: 600; padding: 0 5px; margin-left: 3px;
+      border-radius: 4px; background: rgba(56,189,248,0.16); border: 1px solid rgba(56,189,248,0.38);
+      color: #7dd3fc; vertical-align: middle; font-family: sans-serif;
+    }
+    .gas-chip {
+      font-family: var(--mono); font-size: 12px; padding: 2px 7px; border-radius: 999px;
+      background: rgba(245,158,11,0.14); border: 1px solid rgba(245,158,11,0.35); color: #fcd34d;
+      white-space: nowrap;
+    }
+    .hb-wrap { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+    .hb-label { font-size: 11.5px; color: var(--muted); white-space: nowrap; font-family: var(--mono); }
+    .hb-strip { display: inline-flex; align-items: center; gap: 3px; }
+    .hb-cell {
+      width: 11px; height: 15px; border-radius: 3px; cursor: pointer;
+      transition: transform 0.12s, filter 0.12s; flex-shrink: 0;
+    }
+    .hb-cell:hover { transform: scaleY(1.22); filter: brightness(1.18); }
+    .hb-g100 { background: #22c55e; }
+    .hb-g95 { background: #4ade80; }
+    .hb-g90 { background: #a3e635; }
+    .hb-y80 { background: #f59e0b; }
+    .hb-r50 { background: #f87171; }
+    .hb-r0 { background: #dc2626; }
+    .hb-ok { background: #22c55e; }
+    .hb-partial { background: #f59e0b; }
+    .hb-fail { background: #dc2626; }
+    .hb-running { background: #38bdf8; box-shadow: 0 0 6px rgba(56,189,248,0.65); }
+    .hb-none { background: rgba(148,163,184,0.16); }
+    .m-fail-link { color: #f87171; font-weight: 600; cursor: pointer; text-decoration: underline dotted rgba(248,113,113,0.55); }
+    .m-fail-link:hover { color: #fecaca; }
+    .dur-trend { display: flex; flex-direction: column; gap: 3px; margin-top: 5px; }
+    .dur-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 16px; }
+    .dur-bar { width: 4px; border-radius: 2px; background: rgba(56,189,248,0.62); min-height: 3px; }
+    .dur-bar.last { background: #22c55e; }
+    .dur-bar.slow { background: #f59e0b; }
+    .dur-meta { font-family: var(--mono); font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+    .dur-slow-tag {
+      display: inline-block; font-size: 11px; font-weight: 600; padding: 0 5px; margin-left: 3px;
+      border-radius: 4px; background: rgba(245,158,11,0.18); border: 1px solid rgba(245,158,11,0.45); color: #fcd34d;
+    }
+    .lg-addr.clickable { cursor: pointer; text-decoration: underline dotted rgba(103,232,249,0.55); }
+    .lg-addr.clickable:hover { background: rgba(103,232,249,0.16); border-radius: 3px; }
 
     .toast-box {
       position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 80;
     }
     .toast {
-      background: #17243a; border: 1px solid var(--accent); color: #fff; padding: 10px 14px;
-      border-radius: 10px; font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,0.45); max-width: 420px;
+      background: #17243a; border: 1px solid var(--accent); color: #fff; padding: 11px 16px;
+      border-radius: 10px; font-size: 14px; box-shadow: 0 8px 24px rgba(0,0,0,0.45); max-width: 460px;
     }
     .toast.err { border-color: var(--red); background: #2c1419; color: #fecaca; }
     .toast.ok { border-color: var(--green); background: #102a1b; color: #bbf7d0; }
@@ -247,6 +305,8 @@
         <h1>🎛️ Auto-Factory 总控管理面板</h1>
         <span class="capsule" id="macOnlineCap">Mac 连接检测中...</span>
         <span class="capsule" id="macRelCap">当前版本: -</span>
+        <button type="button" class="capsule clickable" id="proxyPoolCap" onclick="openProxyPoolModal()" title="点击查看代理池活端口、中位延迟与出口 IP 分布">🌐 代理池: 检测中...</button>
+        <a class="capsule clickable" id="mobileHubLink" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:#86efac;border-color:rgba(34,197,94,0.4);background:rgba(34,197,94,0.08);" title="打开 Mac 公网中控（含唯一权威 Gas 计费账本与手机端工作台）">💰 手机中控 / 计费账本</a>
         <a class="capsule" id="mobileLink" href="#" target="_blank" style="text-decoration:none;color:var(--accent);display:none;">📱 手机只读监控页</a>
       </div>
       <div class="sub-muted" id="clockBar">时间加载中...</div>
@@ -295,6 +355,10 @@
     </div>
   </div>
 
+  <div class="banner warn" id="healthAlertBanner" style="display:none;align-items:flex-start;">
+    <div id="healthAlertContent" style="flex:1;min-width:260px;line-height:1.7;"></div>
+  </div>
+
   <!-- 统计日报总览 -->
   <div class="section">
     <div class="sec-head">
@@ -322,22 +386,22 @@
       </div>
       <div class="kpi-card">
         <div class="kpi-label"><span>各项目业务成果速览</span><span id="kpiFruitsBadge" class="sub-muted">按项目分组</span></div>
-        <div id="kpiActionsVal" style="font-size:13px;line-height:1.65;max-height:78px;overflow-y:auto;">-</div>
+        <div id="kpiActionsVal" style="font-size:14px;line-height:1.65;max-height:94px;overflow-y:auto;">-</div>
         <div class="kpi-sub" id="kpiActionsSub">按每日台账聚合统计</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label"><span>Mac 磁盘与守护健康</span><span id="kpiHealthBadge" class="pill on">健康</span></div>
-        <div class="kpi-val" id="kpiDiskVal" style="font-size:17px;">- GB 可用</div>
+        <div class="kpi-val" id="kpiDiskVal" style="font-size:20px;">- GB 可用</div>
         <div class="kpi-sub" id="kpiHealthSub">守护错误日志检测中...</div>
       </div>
     </div>
     <!-- 多项目分项进度矩阵（自动适配 2~50+ 个项目，点击卡片直达对应项目日志） -->
-    <div style="margin-top:14px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <span style="font-size:13px;font-weight:600;color:var(--text);">🧩 各项目今日进度矩阵（点击卡片切换下方日志）</span>
+    <div style="margin-top:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <span style="font-size:15px;font-weight:600;color:var(--text);">🧩 各项目今日进度矩阵（点击卡片切换下方日志）</span>
         <span class="sub-muted" id="projMatrixSummary">-</span>
       </div>
-      <div id="projProgressMatrix" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;"></div>
+      <div id="projProgressMatrix" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(275px,1fr));gap:10px;"></div>
     </div>
   </div>
 
@@ -367,7 +431,11 @@
         <h2 class="sec-title">📋 项目排期与日报统计明细（点击项目名称即可切换下方专属日志）</h2>
         <div class="sub-muted" id="settingsSummary">-</div>
       </div>
-      <button class="btn primary" onclick="openNewModal(false)">＋ 新增项目</button>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+        <a id="tableGasTotalBadge" class="capsule clickable" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:none;" title="来自 Mac 权威计费账本与链上回执自动预估，点击前往管理账本">⛽ 累计真 Gas: -</a>
+        <button type="button" class="btn btn-sm" id="refreshGasBtn" onclick="loadMacGasSummary(true, true)" title="重新抽样链上回执并拉取最新币价重算累计 Gas">🔄 重算 Gas</button>
+        <button class="btn primary" onclick="openNewModal(false)">＋ 新增项目</button>
+      </div>
     </div>
     <div class="table-wrap">
       <table>
@@ -377,6 +445,7 @@
             <th>项目名称 / ID</th>
             <th>排期 (北京时间 / UTC)</th>
             <th>完成进度 / 成功率</th>
+            <th>累计花费 Gas</th>
             <th>今日启动</th>
             <th>运行参数与超时</th>
             <th>操作</th>
@@ -403,9 +472,13 @@
     <div class="log-toolbar">
       <select id="logFileSelect" onchange="onLogFileChanged()" style="min-width:240px;"></select>
       <button class="btn active" id="lvlAllBtn" onclick="setLogLevel('all')">全部日志</button>
-      <button class="btn" id="lvlErrBtn" onclick="setLogLevel('errors')">🔴 只看报错与警告</button>
-      <input id="logSearchInput" placeholder="关键字过滤 (如 A159 / 异常 / block)..." oninput="onLogQueryInput()" style="min-width:210px;flex:1;max-width:300px;" />
-      <select id="logLinesSelect" onchange="loadMacLog(true)">
+      <button class="btn" id="lvlStrictErrBtn" onclick="setLogLevel('error')">🔴 仅报错</button>
+      <button class="btn" id="lvlErrBtn" onclick="setLogLevel('errors')">⚠️ 报错与警告</button>
+      <button class="btn" id="lvlAuthBtn" onclick="setLogLevel('auth')">🔑 仅鉴权/401</button>
+      <input id="logSearchInput" placeholder="关键字/单号过滤 (点日志内 [序号/地址] 可一键筛选)..." oninput="onLogQueryInput()" style="min-width:210px;flex:1;max-width:310px;" />
+      <button class="btn btn-sm" id="clearLogQueryBtn" onclick="clearLogQuery()" style="display:none;" title="清空当前关键字过滤">✕ 清空过滤</button>
+      <button class="btn btn-sm" id="copyErrCtxBtn" onclick="copyLogErrorContext()" title="提取当前日志中的报错/告警行及前后上下文复制到剪贴板">📋 复制报错上下文</button>
+      <select id="logLinesSelect" onchange="resetLogStreamAndReload()">
         <option value="120" selected>最近 120 行</option>
         <option value="300">最近 300 行</option>
         <option value="500">最近 500 行</option>
@@ -475,8 +548,12 @@
         <input id="fTimeout" type="number" min="1" value="60" />
       </div>
       <div class="field">
-        <label>失败重试次数</label>
+        <label>整进程崩溃重试次数</label>
         <input id="fRetry" type="number" min="0" value="1" />
+      </div>
+      <div class="field form-full">
+        <label>失败单号自动收尾补跑轮数（首轮跑完若有 1~20 个非鉴权失败号自动精准补跑，0=关闭）</label>
+        <input id="fAutoRetryFailed" type="number" min="0" max="5" value="1" />
       </div>
       <div class="field form-full">
         <label>代理模式（默认本地代理池，保存自动热同步到 Mac、不中断运行中任务）</label>
@@ -578,6 +655,81 @@
   </div>
 </div>
 
+<!-- 代理池实时健康详情弹窗 -->
+<div class="modal-mask" id="proxyPoolModal" onclick="if(event.target===this) closeModal('proxyPoolModal')">
+  <div class="modal" style="max-width:540px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+      <h3 style="margin:0;">🌐 Clash 多端口代理池实时状态</h3>
+      <button type="button" class="btn btn-sm" onclick="loadProxyPool(true)">🔄 刷新</button>
+    </div>
+    <div class="sub-muted" id="proxyPoolSub">正在读取代理池活端口快照...</div>
+    <div class="pool-grid" id="proxyPoolGrid"></div>
+    <div class="sub-muted" id="proxyPoolMeta" style="font-size:11px;line-height:1.6;"></div>
+    <div class="modal-foot">
+      <button class="btn primary" onclick="closeModal('proxyPoolModal')">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 脱敏账号明细与一键重跑弹窗 -->
+<div class="modal-mask" id="accountsModal" onclick="if(event.target===this) closeModal('accountsModal')">
+  <div class="modal acct-modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+      <div>
+        <h3 id="acctModalTitle" style="margin:0;">👥 账号明细</h3>
+        <div class="sub-muted" id="acctModalSub">严格脱敏展示（仅编号/掩码/状态/积分/脱敏原因，零私钥零完整地址）</div>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+        <span class="pill off" id="acctSourceBadge">-</span>
+        <button type="button" class="btn btn-sm" onclick="refreshAccountsModal()">🔄 刷新</button>
+        <button type="button" class="btn btn-sm" onclick="closeModal('accountsModal')">✕ 关闭</button>
+      </div>
+    </div>
+
+    <div class="acct-bar">
+      <div class="acct-filters" id="acctFilterTabs"></div>
+      <input id="acctSearchInput" placeholder="搜索 #序号 / 掩码 / 原因..." oninput="renderAccountsTable()" style="min-width:190px;max-width:250px;" />
+    </div>
+
+    <div class="acct-bar" style="padding:9px 11px;background:#0c1421;border:1px solid var(--border);border-radius:10px;">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <button type="button" class="btn warn btn-sm" id="acctRerunFailBtn" onclick="rerunFailedAccounts()" disabled>🔁 一键重跑失败 (0)</button>
+        <button type="button" class="btn success btn-sm" id="acctRerunSelBtn" onclick="rerunSelectedAccounts()" disabled>▶️ 重跑所选 (0)</button>
+        <button type="button" class="btn btn-sm" id="acctSelFailedBtn" onclick="selectFailedAccountRows()" style="display:none;">勾选全部失败</button>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--muted);">
+        <label style="display:inline-flex;align-items:center;gap:4px;">
+          线程
+          <input id="acctRerunWorkers" type="number" min="0" max="64" value="0" title="0=沿用项目默认并发" style="width:62px;padding:4px 6px;" />
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;" title="重跑已完成账号时可勾选 --force；仅重跑失败账号一般无需勾选">
+          <input id="acctRerunForce" type="checkbox" /> 强制 (--force)
+        </label>
+      </div>
+    </div>
+    <div id="acctRerunHint" class="sub-muted" style="margin-bottom:8px;display:none;"></div>
+
+    <div class="acct-table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:34px;"><input type="checkbox" id="acctCheckAll" onchange="toggleAllVisibleAccounts(this.checked)" /></th>
+            <th style="width:64px;">序号</th>
+            <th style="width:150px;">脱敏钱包</th>
+            <th style="width:120px;">状态</th>
+            <th style="width:86px;">积分</th>
+            <th>脱敏原因 / 备注</th>
+            <th style="width:138px;">更新时间</th>
+          </tr>
+        </thead>
+        <tbody id="acctTbody">
+          <tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">正在加载...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
 <div class="toast-box" id="toastBox"></div>
 
 <script>
@@ -595,6 +747,94 @@
   let autoLogEnabled = true;
   let logUserPickedGroup = false;
   let logUserPickedFile = false;
+  let logStreamCache = { key: "", offset: 0, lines: [] };
+
+  function resetLogStreamCache() {
+    logStreamCache = { key: "", offset: 0, lines: [] };
+  }
+
+  function resetLogStreamAndReload() {
+    resetLogStreamCache();
+    loadMacLog(true);
+  }
+
+  function syncClearLogQueryBtn() {
+    const btn = document.getElementById("clearLogQueryBtn");
+    if (btn) btn.style.display = logQuery ? "inline-flex" : "none";
+  }
+
+  function clearLogQuery() {
+    const inp = document.getElementById("logSearchInput");
+    if (inp) inp.value = "";
+    logQuery = "";
+    syncClearLogQueryBtn();
+    resetLogStreamCache();
+    loadMacLog(true);
+  }
+
+  function quickFilterLogToken(rawToken) {
+    const clean = String(rawToken || "").trim();
+    if (!clean) return;
+    // 提取形如 [159/200 0x1234…abcd] 中的脱敏地址或编号，确保在所有该账号行都能命中
+    const mIdx = /^\[(\d+\/\d+)\s+/.exec(clean);
+    const token = mIdx ? `[${mIdx[1]} ` : clean.replace(/^\[|\]$/g, "").trim();
+    const inp = document.getElementById("logSearchInput");
+    if (inp) inp.value = token;
+    logQuery = token;
+    syncClearLogQueryBtn();
+    resetLogStreamCache();
+    loadMacLog(true);
+  }
+
+  async function copyLogErrorContext() {
+    const srcLines = (logStreamCache && Array.isArray(logStreamCache.lines) && logStreamCache.lines.length)
+      ? logStreamCache.lines
+      : String(document.getElementById("logBox")?.innerText || "").split(/\r?\n/);
+    if (!srcLines.length) {
+      toast("当前日志为空，暂无可复制内容", "err");
+      return;
+    }
+    const errRe = /(?:❌|✗|⚠|\bERROR\b|\bFAIL\b|\bWARN\b|Traceback|Exception|TIMEOUT|401|鉴权|失效|过期|异常|失败)/i;
+    const pickedIdx = new Set();
+    srcLines.forEach((ln, idx) => {
+      if (errRe.test(ln)) {
+        for (let k = Math.max(0, idx - 2); k <= Math.min(srcLines.length - 1, idx + 2); k++) {
+          pickedIdx.add(k);
+        }
+      }
+    });
+    let outLines = [];
+    if (!pickedIdx.size) {
+      outLines = srcLines.slice(-30);
+    } else {
+      const sorted = [...pickedIdx].sort((a, b) => a - b);
+      let prev = -10;
+      for (const idx of sorted) {
+        if (prev >= 0 && idx > prev + 1) outLines.push("  ...");
+        outLines.push(srcLines[idx]);
+        prev = idx;
+      }
+    }
+    const header = `[Auto-Factory 日志排障摘要 · ${selectedLogGroup || "system"} · ${selectedLogRelPath || "-"}]\n`;
+    const finalTxt = header + outLines.slice(-120).join("\n");
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(finalTxt);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = finalTxt;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      toast(pickedIdx.size ? `✅ 已复制 ${pickedIdx.size} 行报错及上下文到剪贴板！` : "ℹ️ 未检出报错行，已复制末尾 30 行日志！");
+    } catch (e) {
+      toast(`复制失败: ${e.message}`, "err");
+    }
+  }
 
   function esc(str) {
     return String(str ?? "").replace(/[&<>"']/g, s => ({
@@ -652,15 +892,28 @@
     box.scrollTop = box.scrollHeight;
   }
 
+  function syncLogLevelButtons() {
+    const allBtn = document.getElementById("lvlAllBtn");
+    const strictBtn = document.getElementById("lvlStrictErrBtn");
+    const errBtn = document.getElementById("lvlErrBtn");
+    const authBtn = document.getElementById("lvlAuthBtn");
+    if (allBtn) allBtn.classList.toggle("active", logLevel === "all");
+    if (strictBtn) strictBtn.classList.toggle("err-active", logLevel === "error");
+    if (errBtn) errBtn.classList.toggle("warn-active", logLevel === "errors");
+    if (authBtn) authBtn.classList.toggle("auth-active", logLevel === "auth");
+  }
+
   function setLogLevel(lvl) {
     logLevel = lvl;
-    document.getElementById("lvlAllBtn").classList.toggle("active", lvl === "all");
-    document.getElementById("lvlErrBtn").classList.toggle("err-active", lvl === "errors");
+    syncLogLevelButtons();
+    resetLogStreamCache();
     loadMacLog(true);
   }
 
   function onLogQueryInput() {
     logQuery = document.getElementById("logSearchInput").value.trim();
+    syncClearLogQueryBtn();
+    resetLogStreamCache();
     if (queryTimer) clearTimeout(queryTimer);
     queryTimer = setTimeout(() => loadMacLog(true), 260);
   }
@@ -695,6 +948,179 @@
     }
   }
 
+  function fmtDurShort(secVal) {
+    const s = Number(secVal || 0);
+    if (!Number.isFinite(s) || s <= 0) return "-";
+    if (s < 60) return `${Math.round(s)}s`;
+    if (s < 3600) {
+      const m = Math.floor(s / 60);
+      const rs = Math.round(s % 60);
+      return rs > 0 && m < 10 ? `${m}m${String(rs).padStart(2, "0")}s` : `${Math.round(s / 60)}m`;
+    }
+    const h = Math.floor(s / 3600);
+    const m = Math.round((s % 3600) / 60);
+    return `${h}h${String(m).padStart(2, "0")}m`;
+  }
+
+  function resolveHeartbeatTone(c) {
+    const st = String(c?.state || "none");
+    if (st === "running") return { cls: "hb-running", label: "正在运行中" };
+    if (st === "none") return { cls: "hb-none", label: "无运行台账" };
+    const tot = Number(c?.total || 0);
+    const hasRate = tot > 0 && c?.rate !== null && c?.rate !== undefined && Number.isFinite(Number(c.rate));
+    if (hasRate) {
+      const r = Number(c.rate);
+      if (r >= 100) return { cls: "hb-g100", label: "100% 完成" };
+      if (r >= 95) return { cls: "hb-g95", label: "极高完成度 (≥95%)" };
+      if (r >= 90) return { cls: "hb-g90", label: "高完成度 (90%–95%)" };
+      if (r >= 80) return { cls: "hb-y80", label: "基本完成 (80%–90%)" };
+      if (r >= 50) return { cls: "hb-r50", label: "完成度偏低 (<80%)" };
+      return { cls: "hb-r0", label: "严重异常 (<50%)" };
+    }
+    if (st === "ok") return { cls: "hb-g100", label: "100% 完成" };
+    if (st === "partial") return { cls: "hb-y80", label: "部分完成" };
+    if (st === "fail") return { cls: "hb-r0", label: "失败/超时" };
+    return { cls: "hb-none", label: "无运行台账" };
+  }
+
+  function renderHeartbeatStrip(tid, hbList) {
+    if (!Array.isArray(hbList) || !hbList.length) return "";
+    const cellsHtml = hbList.map(c => {
+      const tone = resolveHeartbeatTone(c);
+      let tip = `${c.date} · ${tone.label}`;
+      if (Number(c.total || 0) > 0) {
+        tip += ` · 完成 ${c.done ?? 0}/${c.total}${c.rate !== null && c.rate !== undefined ? ` (${c.rate}%)` : ""}`;
+        if (Number(c.failed || 0) > 0) tip += ` · 失败 ${c.failed}`;
+      }
+      tip += "（点击查看该日账号明细）";
+      return `<span class="hb-cell ${tone.cls}" title="${esc(tip)}" onclick="event.stopPropagation(); openAccountsModal('${esc(tid)}', '${esc(c.date)}')"></span>`;
+    }).join("");
+    const legendTip = "近 14 天完成度色阶（左旧→右今，点击任意一天查看脱敏台账）：\n• 100%：深绿\n• 95%–99.9%：浅绿\n• 90%–94.9%：黄绿\n• 80%–89.9%：琥珀黄\n• 50%–79.9%：珊瑚红\n• <50%：深红";
+    return `<div class="hb-wrap"><span class="hb-label" title="${esc(legendTip)}">14d</span><div class="hb-strip">${cellsHtml}</div></div>`;
+  }
+
+  function renderDurationTrend(trend) {
+    if (!trend || !trend.last_sec) return "";
+    const hist = Array.isArray(trend.history) ? trend.history : [];
+    const maxSec = Math.max(...hist.map(x => Number(x.sec || 0)), Number(trend.last_sec || 1), 1);
+    const tipLines = hist.map(x => `${x.date || "-"}: ${fmtDurShort(x.sec)} (${Math.round(Number(x.sec || 0))}s)`);
+    const barsHtml = hist.map((x, idx) => {
+      const hPx = Math.max(3, Math.round((Number(x.sec || 0) / maxSec) * 16));
+      const isLast = idx === hist.length - 1;
+      const cls = isLast ? (trend.is_slow ? "dur-bar slow" : "dur-bar last") : "dur-bar";
+      return `<span class="${cls}" style="height:${hPx}px;"></span>`;
+    }).join("");
+    const slowBadge = trend.is_slow
+      ? `<span class="dur-slow-tag" title="本次耗时约为历史均值的 ${trend.ratio} 倍，留意代理延迟或接口限速">🐢 ${trend.ratio}x</span>`
+      : "";
+    const avgTxt = trend.avg_sec ? ` · 均 ${fmtDurShort(trend.avg_sec)}` : "";
+    return `
+      <div class="dur-trend" title="近 ${hist.length} 次运行耗时趋势：\n${esc(tipLines.join("\n"))}">
+        ${barsHtml ? `<div class="dur-bars">${barsHtml}</div>` : ""}
+        <div class="dur-meta">耗时 ${esc(fmtDurShort(trend.last_sec))}${esc(avgTxt)}${slowBadge}</div>
+      </div>`;
+  }
+
+  function renderAuthExpiredPill(tid, authExpired, authHint) {
+    if (!authExpired) return "";
+    const tip = authHint
+      ? `检测到鉴权/Cookie/Token 失效：${authHint}（点击查看鉴权报错日志）`
+      : "检测到登录凭证/Cookie/401 失效（点击直达鉴权报错日志）";
+    return `<span class="pill arch" style="cursor:pointer;border:1px solid rgba(167,139,250,0.55);" onclick="event.stopPropagation(); selectLogGroup('${esc(tid)}', true, 'auth')" title="${esc(tip)}">🔑 鉴权过期</span>`;
+  }
+
+  async function quickRunOverdueTask(tid) {
+    if (!tid) return;
+    try {
+      const res = await apiJson("/api/mac/run", {
+        method: "POST",
+        body: JSON.stringify({ id: tid }),
+      });
+      toast(res.message || `已在 Mac 启动逾期补跑 \`${tid}\``, "ok", 5000);
+      selectLogGroup(tid, false);
+      await loadMacOverview();
+    } catch (e) {
+      toast(`补跑启动失败: ${e.message}`, "err", 6000);
+    }
+  }
+
+  function renderHealthAlertBanner(sm) {
+    const banner = document.getElementById("healthAlertBanner");
+    const content = document.getElementById("healthAlertContent");
+    if (!banner || !content) return;
+    const overdues = (sm && Array.isArray(sm.overdue_list)) ? sm.overdue_list : [];
+    const auths = (sm && Array.isArray(sm.auth_expired_list)) ? sm.auth_expired_list : [];
+    if (!overdues.length && !auths.length) {
+      banner.style.display = "none";
+      content.innerHTML = "";
+      return;
+    }
+    const rows = [];
+    if (overdues.length) {
+      const chips = overdues.map(o =>
+        `<span style="display:inline-flex;align-items:center;gap:6px;margin-right:10px;">` +
+        `<b>${esc(o.name || o.id)}</b><span class="mono" style="font-size:12.5px;opacity:0.9;">(原定 ${esc(o.utc_time)} UTC · 逾期 ${o.overdue_minutes}m)</span>` +
+        `<button type="button" class="btn success btn-sm" style="padding:2px 8px;font-size:12px;" onclick="quickRunOverdueTask('${esc(o.id)}')">▶️ 立即补跑</button>` +
+        `</span>`
+      ).join("");
+      rows.push(`<div>⚠️ <b>漏跑静默告警 (${overdues.length})：</b> ${chips}</div>`);
+    }
+    if (auths.length) {
+      const chips = auths.map(a =>
+        `<span style="display:inline-flex;align-items:center;gap:6px;margin-right:10px;">` +
+        `<b>${esc(a.name || a.id)}</b>` +
+        `<button type="button" class="btn purple btn-sm" style="padding:2px 8px;font-size:12px;" onclick="selectLogGroup('${esc(a.id)}', true, 'auth')" title="${esc(a.hint || '')}">🔑 看鉴权报错</button>` +
+        `</span>`
+      ).join("");
+      rows.push(`<div>🔑 <b>凭证/Cookie 过期提醒 (${auths.length})：</b> ${chips}</div>`);
+    }
+    content.innerHTML = rows.join("");
+    banner.style.display = "flex";
+  }
+
+  const PROJECT_SORT_RANK = {
+    RUNNING: 0,
+    OVERDUE: 1,
+    PENDING: 2,
+    FAILED: 3,
+    TIMEOUT: 3,
+    ERROR: 3,
+    PARTIAL: 3,
+    SUCCESS: 4,
+    PAUSED: 5,
+    ARCHIVED: 6,
+  };
+
+  function resolveEffectiveProjectStatus(rp, taskObj, activeList) {
+    const tid = (taskObj && taskObj.id) || (rp && rp.id) || "";
+    const isRunningNow = Array.isArray(activeList) && activeList.some(a => a && a.task_id === tid);
+    if (isRunningNow) return "RUNNING";
+    if (rp) {
+      let eff = String(rp.status || "PENDING").toUpperCase();
+      if (eff === "RUNNING") {
+        const doneFallback = rp.effective_done !== undefined ? rp.effective_done : ((rp.success || 0) + (rp.skipped || 0));
+        if (rp.total > 0 && rp.failed === 0 && doneFallback >= rp.total) eff = "SUCCESS";
+        else if (rp.failed > 0 && doneFallback > 0) eff = "PARTIAL";
+        else if (rp.failed > 0) eff = "FAILED";
+        else eff = "PENDING";
+      }
+      return eff;
+    }
+    if (taskObj && taskObj.archived) return "ARCHIVED";
+    if (taskObj && !taskObj.enabled) return "PAUSED";
+    return "PENDING";
+  }
+
+  function compareProjectsByDisplayOrder(statusA, utcA, idxA, statusB, utcB, idxB) {
+    const rA = PROJECT_SORT_RANK[statusA] ?? 2;
+    const rB = PROJECT_SORT_RANK[statusB] ?? 2;
+    if (rA !== rB) return rA - rB;
+    const tA = String(utcA || "99:99");
+    const tB = String(utcB || "99:99");
+    if (tA !== tB) return tA.localeCompare(tB);
+    return idxA - idxB;
+  }
+
   function renderDailyReport() {
     const rep = macData?.daily_report;
     const health = macData?.system_health;
@@ -709,10 +1135,12 @@
 
     if (!rep) {
       document.getElementById("kpiProgressVal").textContent = "- / -";
+      renderHealthAlertBanner(null);
       return;
     }
 
     const sm = rep.summary || {};
+    renderHealthAlertBanner(sm);
     const compStr = sm.overall_completion_rate !== null && sm.overall_completion_rate !== undefined
       ? `${sm.overall_completion_rate}%` : "-";
     const succStr = sm.overall_success_rate !== null && sm.overall_success_rate !== undefined
@@ -753,12 +1181,19 @@
       matrixSumEl.textContent = `共 ${projs.length} 个项目（运行中 ${sm.running_projects ?? 0} / 已完成 ${doneProjCnt} / 异常 ${errProjCnt}）`;
     }
     if (matrixEl) {
-      matrixEl.innerHTML = projs.map(p => {
+      const activeList = getActiveTasksList();
+      const sortedProjs = projs
+        .map((p, idx) => ({ p, idx, eff: resolveEffectiveProjectStatus(p, p, activeList) }))
+        .sort((a, b) => compareProjectsByDisplayOrder(a.eff, a.p.utc_time, a.idx, b.eff, b.p.utc_time, b.idx))
+        .map(x => x.p);
+      matrixEl.innerHTML = sortedProjs.map(p => {
         const doneCnt = p.effective_done !== undefined ? p.effective_done : ((p.success ?? 0) + (p.skipped ?? 0));
         const pct = Number(p.completion_rate || 0);
         const failPct = p.total > 0 ? Math.min(100 - Math.min(100, pct), Math.round((p.failed || 0) / p.total * 1000) / 10) : 0;
         const sr = (p.success_rate !== null && p.success_rate !== undefined) ? `${p.success_rate}%` : "-";
-        const badge = renderStatusPill(p.status);
+        const badge = renderStatusPill(p.status, p.overdue_minutes);
+        const authBadge = renderAuthExpiredPill(p.id, p.auth_expired, p.auth_error_hint);
+        const hbHtml = renderHeartbeatStrip(p.id, p.heartbeat_14d);
         const fruit = p.fruit_summary || "";
         const isSel = selectedLogGroup === p.id;
         const borderCol = isSel ? "var(--accent)" : "var(--border)";
@@ -766,26 +1201,38 @@
         if (p.failed > 0) subParts.push(`<span class="m-fail">失败 ${p.failed}</span>`);
         if (p.running > 0) subParts.push(`<span class="m-run">进行中 ${p.running}</span>`);
         if (p.pending > 0) subParts.push(`待跑 ${p.pending}`);
-        if (p.skipped > 0) subParts.push(`跳过 ${p.skipped}`);
+        if (p.skipped_other > 0) {
+          if (p.skipped_done > 0) subParts.push(`已完跳过 ${p.skipped_done}`);
+          subParts.push(`<span style="color:#fcd34d;">冷却/风控 ${p.skipped_other}</span>`);
+        } else if (p.skipped > 0) {
+          subParts.push(`跳过 ${p.skipped}`);
+        }
         const subLeft = subParts.length ? subParts.join(" · ") : (p.total > 0 ? `<span class="m-ok">全部完成</span>` : "暂无台账");
         return `
-          <div onclick="selectLogGroup('${esc(p.id)}', true)" style="background:rgba(15,23,42,0.55);border:1px solid ${borderCol};border-radius:10px;padding:10px 12px;cursor:pointer;transition:border-color .15s;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
-              <div style="font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(p.name || p.id)}</div>
-              ${badge}
+          <div onclick="selectLogGroup('${esc(p.id)}', true)" style="background:rgba(15,23,42,0.55);border:1px solid ${borderCol};border-radius:10px;padding:12px 14px;cursor:pointer;transition:border-color .15s;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:7px;">
+              <div style="font-weight:600;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(p.name || p.id)}</div>
+              <span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">${authBadge}${badge}</span>
             </div>
-            <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:12px;margin-bottom:4px;">
+            <div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:14px;margin-bottom:5px;">
               <span><b>${doneCnt} / ${p.total ?? 0}</b> <span class="sub-muted">(${pct}%)</span></span>
-              <span class="sub-muted">成功率 ${sr}</span>
+              <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                <span class="sub-muted">成功率 ${sr}</span>
+                ${renderProjectGasChip(p.id)}
+              </span>
             </div>
-            <div class="pbar-dual" style="margin:4px 0 6px;">
+            <div class="pbar-dual" style="margin:5px 0 7px;">
               <div class="pbar-seg-ok" style="width:${Math.min(100, pct)}%"></div>
               ${failPct > 0 ? `<div class="pbar-seg-fail" style="width:${failPct}%"></div>` : ""}
             </div>
-            <div class="prog-meta" style="justify-content:space-between;">
-              <span>${subLeft}</span>
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(fruit)}</span>
+            <div class="prog-meta" style="justify-content:space-between;flex-wrap:nowrap;gap:6px;">
+              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;">${subLeft}</span>
+              <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;flex-shrink:0;">
+                ${fruit ? `<span style="max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(fruit)}</span>` : ""}
+                <button type="button" class="btn btn-sm" style="padding:2px 8px;font-size:12px;" onclick="event.stopPropagation(); openAccountsModal('${esc(p.id)}')" title="查看脱敏账号明细并支持一键重跑失败">👥 账号</button>
+              </span>
             </div>
+            ${hbHtml}
           </div>`;
       }).join("");
     }
@@ -862,10 +1309,14 @@
     ).join("");
   }
 
-  function renderStatusPill(status) {
+  function renderStatusPill(status, overdueMin = 0) {
     if (status === "RUNNING") return `<span class="pill run"><span class="dot" style="width:6px;height:6px;margin-right:1px;background:#38bdf8;box-shadow:0 0 6px #38bdf8;"></span>运行中</span>`;
     if (status === "SUCCESS") return `<span class="pill on">✅ 已完成</span>`;
     if (status === "PARTIAL") return `<span class="pill warn">⚠️ 部分失败</span>`;
+    if (status === "OVERDUE") {
+      const mTxt = Number(overdueMin || 0) > 0 ? ` ${overdueMin}m` : "";
+      return `<span class="pill warn" style="border:1px solid rgba(245,158,11,0.55);" title="已超过预定排期时间未启动">⚠️ 逾期${esc(mTxt)}</span>`;
+    }
     if (status === "TIMEOUT") return `<span class="pill fail">⏰ 超时</span>`;
     if (status === "FAILED") return `<span class="pill fail">❌ 失败</span>`;
     if (status === "PAUSED") return `<span class="pill off">⚪ 已暂停</span>`;
@@ -915,6 +1366,13 @@
     document.getElementById("clockBar").textContent = `北京时间 ${localData.shanghai_now} | ${localData.utc_now} | 推荐下一空档: ${localData.suggested_utc_time} UTC (北京 ${localData.suggested_shanghai_time})`;
     document.getElementById("settingsSummary").textContent = `每日日报: ${cfg.daily_report_utc} UTC (北京 ${cfg.daily_report_shanghai}) | Webhook: ${cfg.webhook_url ? "已配置" : "未配置"}`;
 
+    if (localData.mac_connection && localData.mac_connection.mobile_hub_url) {
+      const hubUrl = localData.mac_connection.mobile_hub_url;
+      const hubA = document.getElementById("mobileHubLink");
+      if (hubA) hubA.href = hubUrl;
+      const gasA = document.getElementById("tableGasTotalBadge");
+      if (gasA) gasA.href = hubUrl;
+    }
     if (localData.mac_connection && localData.mac_connection.monitor_url) {
       const a = document.getElementById("mobileLink");
       a.href = localData.mac_connection.monitor_url;
@@ -932,7 +1390,7 @@
     const tbody = document.getElementById("taskTbody");
     const tasks = cfg.tasks || [];
     if (!tasks.length) {
-      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">暂无登记项目，请点击右上角「＋ 新增项目」</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px;">暂无登记项目，请点击右上角「＋ 新增项目」</td></tr>`;
       return;
     }
 
@@ -940,7 +1398,12 @@
       ? macData.active_tasks
       : (macData && macData.active_task ? [macData.active_task] : []);
 
-    tbody.innerHTML = tasks.map(t => {
+    const sortedTasks = tasks
+      .map((t, idx) => ({ t, idx, eff: resolveEffectiveProjectStatus(repProjects[t.id], t, activeList) }))
+      .sort((a, b) => compareProjectsByDisplayOrder(a.eff, a.t.utc_time, a.idx, b.eff, b.t.utc_time, b.idx))
+      .map(x => x.t);
+
+    tbody.innerHTML = sortedTasks.map(t => {
       let stBadge = `<span class="pill on">🟢 启用</span>`;
       if (t.archived) stBadge = `<span class="pill arch">📦 归档</span>`;
       else if (!t.enabled) stBadge = `<span class="pill off">⚪ 暂停</span>`;
@@ -960,7 +1423,8 @@
           else if (rp.failed > 0) effStatus = "FAILED";
           else effStatus = "PENDING";
         }
-        const statusTag = renderStatusPill(effStatus);
+        const statusTag = renderStatusPill(effStatus, rp.overdue_minutes);
+        const authPill = renderAuthExpiredPill(t.id, rp.auth_expired, rp.auth_error_hint);
         const doneCnt = rp.effective_done !== undefined ? rp.effective_done : ((rp.success || 0) + (rp.skipped || 0));
 
         if (rp.total > 0) {
@@ -971,8 +1435,17 @@
           // 精简副指标：仅展示有意义的信息，隐藏全为 0 的噪声
           const metaParts = [];
           if (sr !== "-") metaParts.push(`成功率 <b>${sr}</b>`);
-          if (rp.skipped > 0) metaParts.push(`新增 ${rp.success} · 跳过 ${rp.skipped}`);
-          if (rp.failed > 0) metaParts.push(`<span class="m-fail">失败 ${rp.failed}</span>`);
+          if (rp.skipped_other > 0) {
+            metaParts.push(`新增 ${rp.success} · 已完跳过 ${rp.skipped_done || 0} · 冷却/风控 ${rp.skipped_other}`);
+          } else if (rp.skipped > 0) {
+            metaParts.push(`新增 ${rp.success} · 跳过 ${rp.skipped}`);
+          }
+          if (rp.failed > 0) {
+            const lastErrTip = (rp.recent_errors && rp.recent_errors.length)
+              ? `点击查看报错日志\n最近报错：${rp.recent_errors[rp.recent_errors.length - 1]}`
+              : "点击查看报错日志";
+            metaParts.push(`<span class="m-fail-link" onclick="selectLogGroup('${esc(t.id)}', true, 'errors')" title="${esc(lastErrTip)}">失败 ${rp.failed}</span>`);
+          }
           if (rp.running > 0) metaParts.push(`<span class="m-run">进行中 ${rp.running}</span>`);
           if (rp.pending > 0) metaParts.push(`待跑 ${rp.pending}`);
           if (rp.fruit_summary && rp.fruit_summary !== "待执行" && !rp.fruit_summary.startsWith("已完成") && !rp.fruit_summary.startsWith("新增")) {
@@ -982,6 +1455,7 @@
           progHtml = `
             <div class="prog-top">
               ${statusTag}
+              ${authPill}
               <span class="prog-num">${doneCnt}/${rp.total}</span>
               <span class="prog-pct">${pct}%</span>
             </div>
@@ -991,19 +1465,13 @@
             </div>
             <div class="prog-meta">${metaParts.join(" · ") || "等待执行"}</div>`;
         } else {
-          progHtml = statusTag;
+          progHtml = authPill ? `<div class="prog-top">${statusTag}${authPill}</div>` : statusTag;
         }
 
-        // 仅在非完全成功（有失败、超时或运行中告警）时显示最新错误摘要，已100%完成的项目不再显示误导性红点
-        const shouldShowErr = (effStatus === "FAILED" || effStatus === "PARTIAL" || effStatus === "TIMEOUT" || (effStatus === "RUNNING" && rp.failed > 0))
-          && rp.recent_errors && rp.recent_errors.length;
-        if (shouldShowErr) {
-          const lastErr = rp.recent_errors[rp.recent_errors.length - 1];
-          progHtml += `<div class="err-snippet" onclick="selectLogGroup('${esc(t.id)}', true, 'errors')" title="${esc(lastErr)}">⚠️ ${esc(lastErr)}</div>`;
-        }
+        progHtml += renderHeartbeatStrip(t.id, rp.heartbeat_14d);
 
         const timeLabel = rp.last_utc_time ? `${rp.last_utc_time} UTC` : "-";
-        launchHtml = `<div><b>${rp.launch_count || 0}</b> 次</div><div class="sub-muted mono">${esc(timeLabel)}</div>`;
+        launchHtml = `<div><b>${rp.launch_count || 0}</b> 次</div><div class="sub-muted mono">${esc(timeLabel)}</div>${renderDurationTrend(rp.duration_trend)}`;
       }
 
       const rowCls = selectedLogGroup === t.id ? "row-selected" : "";
@@ -1011,6 +1479,8 @@
       const toggleTip = t.enabled
         ? "仅关闭每日定时自动启动，不会终止当前正在运行的任务；要结束请点【停止】"
         : "恢复每日定时自动启动";
+      const autoRf = Number(t.auto_retry_failed !== undefined ? t.auto_retry_failed : 1);
+      const autoRfText = autoRf > 0 ? ` · 失败补跑 ${autoRf}轮` : "";
       return `
         <tr class="${rowCls}">
           <td>${stBadge}</td>
@@ -1022,16 +1492,18 @@
             <div>北京 <b>${esc(t.shanghai_time)}</b></div>
             <div class="mono sub-muted">${esc(t.utc_time)} UTC</div>
           </td>
-          <td style="min-width:250px;">${progHtml}</td>
+          <td style="min-width:265px;">${progHtml}</td>
+          <td style="min-width:130px;white-space:nowrap;">${renderProjectGasCell(t.id)}</td>
           <td style="white-space:nowrap;">${launchHtml}</td>
-          <td style="min-width:170px;">
+          <td style="min-width:190px;">
             ${renderArgTags(t.args, t.proxy_mode, t.proxy_profile)}
-            <div class="sub-muted">超时 ${t.timeout_minutes}m · 重试 ${t.retry}次</div>
+            <div class="sub-muted">超时 ${t.timeout_minutes}m · 重试 ${t.retry}次${esc(autoRfText)}</div>
           </td>
           <td>
             <div class="act-cell">
               <div class="act-row">
                 <button class="btn btn-sm active" onclick="selectLogGroup('${esc(t.id)}', true)">📜 日志</button>
+                <button class="btn btn-sm" onclick="openAccountsModal('${esc(t.id)}')" title="查看脱敏账号明细与一键重跑失败项">👥 账号</button>
                 ${isRunningNow
                   ? `<button class="btn btn-sm danger" onclick="stopActiveTask('${esc(t.id)}')" title="立即安全终止 Mac 上正在运行的该任务并释放锁">⏹ 停止</button>`
                   : `<button class="btn btn-sm success" onclick="runOnMac('${esc(t.id)}')">▶️ 启动</button>`}
@@ -1133,10 +1605,10 @@
     logUserPickedGroup = true;
     logUserPickedFile = false;
     selectedLogRelPath = "";
+    resetLogStreamCache();
     if (forceLevel) {
       logLevel = forceLevel;
-      document.getElementById("lvlAllBtn").classList.toggle("active", logLevel === "all");
-      document.getElementById("lvlErrBtn").classList.toggle("err-active", logLevel === "errors");
+      syncLogLevelButtons();
     }
     renderLogTabsAndFiles();
     renderLocal();
@@ -1155,6 +1627,7 @@
   function onLogFileChanged() {
     logUserPickedFile = true;
     selectedLogRelPath = document.getElementById("logFileSelect").value;
+    resetLogStreamCache();
     loadMacLog(true);
   }
 
@@ -1261,7 +1734,7 @@
       }
       let html = esc(line);
       html = html.replace(/^(\[\d{2}:\d{2}:\d{2}\]|\[\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:\s*UTC)?\])/, '<span class="lg-ts">$1</span>');
-      html = html.replace(/(\[(?:\d+\/\d+\s+)?0x[0-9a-fA-F…\.]{4,}\])/g, '<span class="lg-addr">$1</span>');
+      html = html.replace(/(\[(?:\d+\/\d+\s+)?0x[0-9a-fA-F…\.]{4,}\])/g, '<span class="lg-addr clickable" title="点击仅筛选该账号日志" onclick="quickFilterLogToken(this.textContent)">$1</span>');
       html = html.replace(/(\[127\.0\.0\.1:\d+\])/g, '<span class="lg-tag">$1</span>');
       return `<span class="lg-line ${cls}">${html}</span>`;
     }).join("");
@@ -1270,24 +1743,62 @@
   async function loadMacLog(manual = false) {
     const relPath = document.getElementById("logFileSelect").value;
     const nLines = document.getElementById("logLinesSelect").value || "120";
+    const maxLines = Math.max(20, parseInt(nLines, 10) || 120);
     const box = document.getElementById("logBox");
     if (!relPath) {
+      resetLogStreamCache();
       box.textContent = "(该分组暂无日志文件)";
       return;
     }
+    const streamKey = `${relPath}|${logLevel}|${logQuery}|${maxLines}`;
+    const canIncremental = !manual
+      && logLevel === "all"
+      && !logQuery
+      && logStreamCache.key === streamKey
+      && Number(logStreamCache.offset || 0) > 0;
+
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
     try {
-      const url = `/api/mac/logs/tail?path=${encodeURIComponent(relPath)}&lines=${encodeURIComponent(nLines)}&level=${encodeURIComponent(logLevel)}&q=${encodeURIComponent(logQuery)}`;
+      let url = `/api/mac/logs/tail?path=${encodeURIComponent(relPath)}&lines=${encodeURIComponent(nLines)}&level=${encodeURIComponent(logLevel)}&q=${encodeURIComponent(logQuery)}`;
+      if (canIncremental) {
+        url += `&since_offset=${encodeURIComponent(String(logStreamCache.offset))}`;
+      }
       const data = await apiJson(url);
+      if (data.unchanged === true && canIncremental) {
+        // 日志字节未发生变化：0 DOM 重绘，保留用户当前滚动条与鼠标框选的文字
+        return;
+      }
+      const nextOff = Number(data.next_offset || data.size_bytes || 0);
+      if (data.append === true && canIncremental) {
+        const deltaRaw = String(data.content || "").replace(/\r\n/g, "\n");
+        let deltaLines = deltaRaw.split("\n");
+        if (deltaLines.length && deltaLines[deltaLines.length - 1] === "") {
+          deltaLines.pop();
+        }
+        const merged = [...(logStreamCache.lines || []), ...deltaLines].slice(-maxLines);
+        logStreamCache = { key: streamKey, offset: nextOff, lines: merged };
+        if (merged.length) {
+          box.innerHTML = colorizeLogContent(merged.join("\n"));
+        }
+        if (atBottom) scrollLogBottom();
+        return;
+      }
+
       if (data.content) {
-        box.innerHTML = colorizeLogContent(data.content);
-      } else if (logLevel === "errors" || logQuery) {
-        box.textContent = "(当前过滤条件下暂无匹配日志行)";
+        const fullLines = String(data.content).replace(/\r\n/g, "\n").split("\n").slice(-maxLines);
+        logStreamCache = { key: streamKey, offset: nextOff, lines: fullLines };
+        box.innerHTML = colorizeLogContent(fullLines.join("\n"));
       } else {
-        box.textContent = "(日志文件为空)";
+        logStreamCache = { key: streamKey, offset: nextOff, lines: [] };
+        if (logLevel !== "all" || logQuery) {
+          box.textContent = "(当前过滤条件下暂无匹配日志行)";
+        } else {
+          box.textContent = "(日志文件为空)";
+        }
       }
       if (atBottom || manual) scrollLogBottom();
     } catch (e) {
+      resetLogStreamCache();
       box.textContent = `加载日志失败: ${e.message}`;
     }
   }
@@ -1297,6 +1808,8 @@
       await loadConfig();
       await loadMacOverview();
       loadCodeDiff(Boolean(forceCodeDiff));
+      loadProxyPool(false);
+      loadMacGasSummary(Boolean(forceCodeDiff));
     } catch (e) {
       toast(e.message, "err");
     }
@@ -1489,6 +2002,7 @@
     syncControlsFromArgs();
     document.getElementById("fTimeout").value = 60;
     document.getElementById("fRetry").value = 1;
+    document.getElementById("fAutoRetryFailed").value = 1;
     currentEditProxyProfile = { mode: "local_pool", has_file: false, has_dynamic_config: false, local_ports: "7000-7195" };
     document.getElementById("fProxyMode").value = "local_pool";
     updateProxyModeHint();
@@ -1528,6 +2042,7 @@
     syncBjFromUtc();
     document.getElementById("fTimeout").value = t.timeout_minutes;
     document.getElementById("fRetry").value = t.retry;
+    document.getElementById("fAutoRetryFailed").value = (t.auto_retry_failed !== undefined && t.auto_retry_failed !== null) ? t.auto_retry_failed : 1;
     currentEditProxyProfile = t.proxy_profile || { mode: t.proxy_mode || "local_pool", has_file: false, has_dynamic_config: false, local_ports: "7000-7195" };
     const pSel = document.getElementById("fProxyMode");
     const targetMode = String(t.proxy_mode || currentEditProxyProfile.mode || "local_pool").toLowerCase();
@@ -1588,6 +2103,7 @@
       shanghai_time: document.getElementById("fBj").value.trim(),
       timeout_minutes: Number(document.getElementById("fTimeout").value),
       retry: Number(document.getElementById("fRetry").value),
+      auto_retry_failed: Number(document.getElementById("fAutoRetryFailed").value),
       proxy_mode: document.getElementById("fProxyMode").value || "local_pool",
     };
     try {
@@ -1811,9 +2327,9 @@
 
     if (headline) {
       if (cfgOutOfSync && hasCodeDiff) {
-        headline.innerHTML = `⚠️ <b>检测到本地代码改动与排期差异</b>${isBusy ? `（Mac 当前正在运行 <b>${esc(busyNames)}</b>，建议点右侧排队等空闲自动同步）` : "（同步后在 Mac 生效）"}：`;
+        headline.innerHTML = `⚠️ <b>检测到本地代码改动与排期差异</b>${isBusy ? `（Mac 正在运行 <b>${esc(busyNames)}</b>，支持免停机直接热同步、不中断当前任务）` : "（同步后在 Mac 生效）"}：`;
       } else if (hasCodeDiff) {
-        headline.innerHTML = `🟠 <b>检测到本地代码已修改，尚未同步到 Mac</b>${isBusy ? `（Mac 当前正在运行 <b>${esc(busyNames)}</b>，可一键排队等任务结束自动同步）` : ""}：`;
+        headline.innerHTML = `🟠 <b>检测到本地代码已修改，尚未同步到 Mac</b>${isBusy ? `（Mac 正在运行 <b>${esc(busyNames)}</b>，支持免停机直接热同步、不中断当前任务）` : ""}：`;
       } else {
         headline.innerHTML = `⚠️ <b>检测到排期配置与 Mac 不一致</b>（点「秒级同步排期」立即生效，不打断运行中任务）：`;
       }
@@ -1855,13 +2371,10 @@
       if (allPendingProjs.length > 0 || coreInfo.changed) {
         syncChangedBtn.style.display = "inline-block";
         const labelProjs = allPendingProjs.length ? allPendingProjs.join(", ") : "基础控制层";
-        if (isBusy) {
-          syncChangedBtn.className = "btn purple btn-sm";
-          syncChangedBtn.textContent = `⏰ 排队等空闲同步 (${labelProjs})`;
-        } else {
-          syncChangedBtn.className = "btn primary btn-sm";
-          syncChangedBtn.textContent = `🚀 一键同步差异 (${labelProjs})`;
-        }
+        syncChangedBtn.className = "btn primary btn-sm";
+        syncChangedBtn.textContent = isBusy
+          ? `🚀 免停机热同步差异 (${labelProjs})`
+          : `🚀 一键同步差异 (${labelProjs})`;
       } else {
         syncChangedBtn.style.display = "none";
       }
@@ -1897,8 +2410,8 @@
         hintEl.innerHTML = `🔴 Mac 当前离线，无法立即同步或检测差异。`;
       } else if (isBusy) {
         const names = activeTasks.map(a => `<b>${esc(a.task_id)}</b>(PID ${esc(a.pid)})`).join("、");
-        hintEl.className = "banner warn";
-        hintEl.innerHTML = `<div>🟡 Mac 当前正在运行 ${names}，<b>现在立即同步会被安全拦截</b>（防中断任务）。<br/>推荐勾选项目后点下方 <b>「⏰ 排队：等空闲自动同步」</b>，任务结束后后台自动发版、不用记着回来点！</div>`;
+        hintEl.className = "banner info";
+        hintEl.innerHTML = `<div>🟢 Mac 当前正在运行 ${names}。现已支持 <b>免停机热同步</b>：无需关掉正在跑的项目，直接同步后旧任务继续在原版本安全跑完、绝不中断，新启动任务立即使用新版（也可按需点「⏰ 排队」等全部空闲再切）。</div>`;
       } else if (codeDiffLoading && !codeAvail) {
         hintEl.className = "banner info";
         hintEl.innerHTML = `🔍 Mac 当前空闲，正在比对启用中项目的本地代码与 Mac 线上版本差异...`;
@@ -1913,9 +2426,9 @@
       }
     }
     if (queueBtn && nowBtn) {
-      queueBtn.className = isBusy ? "btn purple" : "btn";
-      nowBtn.className = isBusy ? "btn" : "btn primary";
-      nowBtn.textContent = isBusy ? "⚡ 强行尝试立即同步" : "🚀 仅同步已勾选项目";
+      queueBtn.className = "btn purple";
+      nowBtn.className = "btn primary";
+      nowBtn.textContent = isBusy ? "🚀 免停机立即同步勾选" : "🚀 仅同步已勾选项目";
     }
 
     const box = document.getElementById("deployProjectList");
@@ -2017,12 +2530,7 @@
 
   async function deployOrQueueChanged() {
     const changed = getAllPendingSyncProjects();
-    const isBusy = getActiveTasksList().length > 0;
-    if (isBusy) {
-      await queueDeployToMac(changed);
-    } else {
-      await deployToMac(changed);
-    }
+    await deployToMac(changed);
   }
 
   function isSelectionAlreadySynced(picked, fullAll) {
@@ -2478,11 +2986,630 @@
   sendPanelHeartbeat();
   setInterval(sendPanelHeartbeat, 4000);
 
+  // ===== 代理池实时健康胶囊与详情弹窗 =====
+  let proxyPoolData = null;
+
+  function renderProxyPoolBadge() {
+    const el = document.getElementById("proxyPoolCap");
+    if (!el) return;
+    if (!proxyPoolData || !proxyPoolData.available) {
+      el.className = "capsule clickable";
+      el.textContent = "🌐 代理池: 暂无快照";
+      return;
+    }
+    const live = Number(proxyPoolData.live_count || 0);
+    const total = Number(proxyPoolData.total_listeners || live);
+    const lat = proxyPoolData.median_latency_ms;
+    const latText = (lat !== null && lat !== undefined) ? ` · ${Math.round(Number(lat))}ms` : "";
+    if (live <= 0) {
+      el.className = "capsule clickable off";
+      el.textContent = `🌐 代理池: 0/${total} 可用`;
+    } else if (live < 20) {
+      el.className = "capsule clickable warn";
+      el.textContent = `🌐 代理池: ${live}/${total}${latText}`;
+    } else {
+      el.className = "capsule clickable ok";
+      el.textContent = `🌐 代理池: ${live}/${total}${latText}`;
+    }
+  }
+
+  function renderProxyPoolModal() {
+    const sub = document.getElementById("proxyPoolSub");
+    const grid = document.getElementById("proxyPoolGrid");
+    const meta = document.getElementById("proxyPoolMeta");
+    if (!sub || !grid || !meta) return;
+    const d = proxyPoolData;
+    if (!d || !d.available) {
+      sub.textContent = d && d.error
+        ? `读取代理池快照失败: ${d.error}`
+        : "尚未检测到 live_clash_ports.json 快照（可配置环境变量 AUTO_FACTORY_MAC_SHARE_DIR 或在本地生成快照）";
+      grid.innerHTML = "";
+      meta.textContent = "";
+      return;
+    }
+    const live = Number(d.live_count || 0);
+    const total = Number(d.total_listeners || live);
+    const latStr = (d.median_latency_ms !== null && d.median_latency_ms !== undefined) ? `${d.median_latency_ms} ms` : "-";
+    const uniqIp = (d.unique_ip_count !== null && d.unique_ip_count !== undefined) ? `${d.unique_ip_count} 个` : "-";
+    const sub24 = (d.subnet_24_count !== null && d.subnet_24_count !== undefined) ? `${d.subnet_24_count} 段` : "-";
+    sub.textContent = `数据来源: ${d.location || "本地"} · 探活引擎: ${d.source || "mihomo-pool"}`;
+    grid.innerHTML = `
+      <div class="pool-stat">
+        <div class="pool-stat-label">可用活端口 / 总监听端口</div>
+        <div class="pool-stat-val" style="color:${live > 0 ? "#4ade80" : "#f87171"}">${live} / ${total}</div>
+      </div>
+      <div class="pool-stat">
+        <div class="pool-stat-label">中位出口延迟</div>
+        <div class="pool-stat-val">${esc(latStr)}</div>
+      </div>
+      <div class="pool-stat">
+        <div class="pool-stat-label">活跃端口范围</div>
+        <div class="pool-stat-val" style="font-size:15px;">${esc(d.port_range || "-")}</div>
+      </div>
+      <div class="pool-stat">
+        <div class="pool-stat-label">独立出口 IP / /24 网段</div>
+        <div class="pool-stat-val" style="font-size:15px;">${esc(uniqIp)} / ${esc(sub24)}</div>
+      </div>`;
+    meta.textContent = `最近探活时间: ${d.updated_at || "未知"} · 各项目如配置 local_pool 将自动按黄金比例跨段切口轮换活端口。`;
+  }
+
+  async function loadProxyPool(showToast = false) {
+    try {
+      proxyPoolData = await apiJson("/api/proxy-pool");
+      renderProxyPoolBadge();
+      if (document.getElementById("proxyPoolModal")?.classList.contains("open")) {
+        renderProxyPoolModal();
+      }
+      if (showToast) toast("✅ 已刷新代理池实时状态", "ok", 2200);
+    } catch (e) {
+      if (showToast) toast(`刷新代理池失败: ${e.message}`, "err");
+    }
+  }
+
+  function openProxyPoolModal() {
+    renderProxyPoolModal();
+    document.getElementById("proxyPoolModal").classList.add("open");
+    loadProxyPool(false);
+  }
+
+  // ===== 脱敏账号明细与一键重跑弹窗 =====
+  let acctModalTaskId = "";
+  let acctModalDate = "";
+  let acctModalData = null;
+  let acctStatusFilter = "all";
+  let acctSelectedSet = new Set();
+
+  function compressIndices(nums) {
+    const sorted = [...new Set((nums || []).map(n => parseInt(n, 10)).filter(n => Number.isInteger(n) && n > 0))]
+      .sort((a, b) => a - b);
+    if (!sorted.length) return "";
+    const parts = [];
+    let start = sorted[0];
+    let prev = sorted[0];
+    for (let i = 1; i < sorted.length; i++) {
+      const cur = sorted[i];
+      if (cur === prev + 1) {
+        prev = cur;
+      } else {
+        parts.push(start === prev ? String(start) : `${start}-${prev}`);
+        start = prev = cur;
+      }
+    }
+    parts.push(start === prev ? String(start) : `${start}-${prev}`);
+    return parts.join(",");
+  }
+
+  function getTaskObjById(tid) {
+    return ((localData && localData.config && localData.config.tasks) || []).find(x => x.id === tid) || null;
+  }
+
+  function renderAccountStatusPill(st) {
+    if (st === "completed") return `<span class="pill on">✅ 已完成</span>`;
+    if (st === "failed") return `<span class="pill fail">❌ 失败</span>`;
+    if (st === "skipped_done") return `<span class="pill off">⏭️ 已完跳过</span>`;
+    if (st === "skipped_other") return `<span class="pill warn">🧊 冷却/风控</span>`;
+    if (st === "running") return `<span class="pill run">🔵 运行中</span>`;
+    if (st === "unverified") return `<span class="pill arch">❔ 历史态</span>`;
+    return `<span class="pill off">⏳ 待跑</span>`;
+  }
+
+  function getFilteredAccountRows() {
+    const rows = (acctModalData && Array.isArray(acctModalData.rows)) ? acctModalData.rows : [];
+    const kw = (document.getElementById("acctSearchInput")?.value || "").trim().toLowerCase();
+    return rows.filter(r => {
+      if (acctStatusFilter !== "all" && r.status !== acctStatusFilter) return false;
+      if (!kw) return true;
+      const hay = `${r.index ?? ""} ${r.wallet_masked || ""} ${r.reason || ""} ${r.raw_status || ""}`.toLowerCase();
+      return hay.includes(kw);
+    });
+  }
+
+  function updateAccountActionButtons() {
+    const task = getTaskObjById(acctModalTaskId);
+    const prof = (task && task.cli_profile) ? task.cli_profile : defaultCliProfile(task?.type || "python");
+    const supportsRange = prof.supports_range !== false;
+    const failedIds = (acctModalData && Array.isArray(acctModalData.failed_indices)) ? acctModalData.failed_indices : [];
+    const selCount = acctSelectedSet.size;
+
+    const failBtn = document.getElementById("acctRerunFailBtn");
+    const selBtn = document.getElementById("acctRerunSelBtn");
+    const pickFailBtn = document.getElementById("acctSelFailedBtn");
+    const hintEl = document.getElementById("acctRerunHint");
+
+    if (failBtn) {
+      failBtn.textContent = `🔁 一键重跑失败 (${failedIds.length})`;
+      failBtn.disabled = !supportsRange || failedIds.length === 0;
+    }
+    if (selBtn) {
+      selBtn.textContent = `▶️ 重跑所选 (${selCount})`;
+      selBtn.disabled = !supportsRange || selCount === 0;
+    }
+    if (pickFailBtn) {
+      pickFailBtn.style.display = failedIds.length > 0 ? "inline-block" : "none";
+    }
+    if (hintEl) {
+      if (!supportsRange) {
+        hintEl.style.display = "block";
+        hintEl.style.color = "#fcd34d";
+        hintEl.textContent = "⚠️ 当前项目未声明支持 --range 范围参数，仅支持只读查看脱敏明细。";
+      } else if (acctModalData && acctModalData.available && !acctModalData.is_today) {
+        hintEl.style.display = "block";
+        hintEl.style.color = "#fcd34d";
+        hintEl.textContent = `ℹ️ 当前查看的是历史日期 ${acctModalData.date} 台账；点击重跑将把所选序号发送到 Mac 立即补跑。`;
+      } else {
+        hintEl.style.display = "none";
+      }
+    }
+  }
+
+  function renderAccountFilterTabs() {
+    const el = document.getElementById("acctFilterTabs");
+    if (!el) return;
+    const sm = (acctModalData && acctModalData.summary) || {};
+    const defs = [
+      { key: "all", label: `全部 (${sm.total || 0})` },
+      { key: "failed", label: `❌ 失败 (${sm.failed || 0})` },
+      { key: "completed", label: `✅ 已完成 (${sm.completed || 0})` },
+      { key: "skipped_done", label: `⏭️ 已完跳过 (${sm.skipped_done || 0})` },
+      { key: "skipped_other", label: `🧊 冷却/风控 (${sm.skipped_other || 0})` },
+      { key: "pending", label: `⏳ 待跑 (${sm.pending || 0})` },
+      { key: "running", label: `🔵 运行中 (${sm.running || 0})` },
+    ];
+    if ((sm.unverified || 0) > 0) {
+      defs.push({ key: "unverified", label: `❔ 历史态 (${sm.unverified})` });
+    }
+    el.innerHTML = defs.map(d => {
+      const cls = acctStatusFilter === d.key ? (d.key === "failed" ? "btn btn-sm err-active" : "btn btn-sm active") : "btn btn-sm";
+      return `<button type="button" class="${cls}" onclick="setAccountStatusFilter('${d.key}')">${esc(d.label)}</button>`;
+    }).join("");
+  }
+
+  function setAccountStatusFilter(st) {
+    acctStatusFilter = st;
+    renderAccountFilterTabs();
+    renderAccountsTable();
+  }
+
+  function toggleAccountRow(idx, checked) {
+    const n = parseInt(idx, 10);
+    if (!Number.isInteger(n) || n <= 0) return;
+    if (checked) acctSelectedSet.add(n);
+    else acctSelectedSet.delete(n);
+    updateAccountActionButtons();
+  }
+
+  function toggleAllVisibleAccounts(checked) {
+    const rows = getFilteredAccountRows();
+    for (const r of rows) {
+      if (Number.isInteger(r.index) && r.index > 0) {
+        if (checked) acctSelectedSet.add(r.index);
+        else acctSelectedSet.delete(r.index);
+      }
+    }
+    renderAccountsTable();
+    updateAccountActionButtons();
+  }
+
+  function selectFailedAccountRows() {
+    acctSelectedSet.clear();
+    const failedIds = (acctModalData && Array.isArray(acctModalData.failed_indices)) ? acctModalData.failed_indices : [];
+    for (const n of failedIds) acctSelectedSet.add(n);
+    renderAccountsTable();
+    updateAccountActionButtons();
+  }
+
+  function renderAccountsTable() {
+    const tbody = document.getElementById("acctTbody");
+    const chkAll = document.getElementById("acctCheckAll");
+    if (!tbody) return;
+    if (!acctModalData || !acctModalData.available) {
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:26px;">当前日期暂无可读取的账号台账 CSV（等待任务运行或检查 Mac 共享目录配置）</td></tr>`;
+      if (chkAll) chkAll.checked = false;
+      updateAccountActionButtons();
+      return;
+    }
+    const rows = getFilteredAccountRows();
+    if (!rows.length) {
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">当前筛选条件下无匹配账号</td></tr>`;
+      if (chkAll) chkAll.checked = false;
+      updateAccountActionButtons();
+      return;
+    }
+    const selectableVisible = rows.filter(r => Number.isInteger(r.index) && r.index > 0);
+    if (chkAll) {
+      chkAll.checked = selectableVisible.length > 0 && selectableVisible.every(r => acctSelectedSet.has(r.index));
+    }
+    tbody.innerHTML = rows.map(r => {
+      const hasIdx = Number.isInteger(r.index) && r.index > 0;
+      const checked = hasIdx && acctSelectedSet.has(r.index) ? "checked" : "";
+      const pts = (r.points !== null && r.points !== undefined) ? String(r.points) : "-";
+      const reason = r.reason || "";
+      return `
+        <tr>
+          <td>${hasIdx ? `<input type="checkbox" ${checked} onchange="toggleAccountRow(${r.index}, this.checked)" />` : ""}</td>
+          <td class="mono">${hasIdx ? `#${r.index}` : "-"}</td>
+          <td class="mono">${esc(r.wallet_masked || "-")}</td>
+          <td>${renderAccountStatusPill(r.status)}</td>
+          <td class="mono">${esc(pts)}</td>
+          <td><div class="acct-reason" title="${esc(reason)}">${esc(reason || "-")}</div></td>
+          <td class="mono sub-muted">${esc(r.updated_at || "-")}</td>
+        </tr>`;
+    }).join("");
+    updateAccountActionButtons();
+  }
+
+  function renderAccountsModal() {
+    const task = getTaskObjById(acctModalTaskId);
+    const titleEl = document.getElementById("acctModalTitle");
+    const subEl = document.getElementById("acctModalSub");
+    const badgeEl = document.getElementById("acctSourceBadge");
+    const targetDate = (acctModalData && acctModalData.date) || selectedDate || "今日 UTC";
+    if (titleEl) {
+      titleEl.textContent = `👥 脱敏账号明细: ${(task && task.name) || acctModalTaskId} (${acctModalTaskId})`;
+    }
+    if (subEl) {
+      subEl.textContent = `统计日期 ${targetDate} UTC · 仅展示编号、钱包掩码、状态、积分与脱敏原因（绝不回传私钥或完整地址）`;
+    }
+    if (badgeEl && acctModalData) {
+      const originLabel = acctModalData.data_origin === "mac_shared"
+        ? "Mac 共享目录"
+        : (acctModalData.data_origin === "local" ? "本地台账" : "暂无台账");
+      const srcLabel = acctModalData.source === "daily_csv"
+        ? "每日台账"
+        : (acctModalData.source === "accounts_fallback" ? "主表只读回退" : "无数据");
+      badgeEl.textContent = `${originLabel} · ${srcLabel}`;
+      badgeEl.className = acctModalData.available
+        ? (acctModalData.data_origin === "mac_shared" ? "pill on" : "pill run")
+        : "pill off";
+    }
+    renderAccountFilterTabs();
+    renderAccountsTable();
+  }
+
+  async function refreshAccountsModal() {
+    if (!acctModalTaskId) return;
+    const tbody = document.getElementById("acctTbody");
+    if (tbody) {
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">正在读取脱敏台账...</td></tr>`;
+    }
+    try {
+      const targetDate = acctModalDate || selectedDate || "";
+      const q = targetDate ? `?date=${encodeURIComponent(targetDate)}` : "";
+      acctModalData = await apiJson(`/api/tasks/${encodeURIComponent(acctModalTaskId)}/accounts${q}`);
+      // 保留仍存在的选中序号
+      const validIds = new Set((acctModalData.rows || []).map(r => r.index).filter(n => Number.isInteger(n) && n > 0));
+      acctSelectedSet = new Set([...acctSelectedSet].filter(n => validIds.has(n)));
+      renderAccountsModal();
+    } catch (e) {
+      acctModalData = null;
+      if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:#fca5a5;padding:24px;">加载失败: ${esc(e.message)}</td></tr>`;
+      }
+      toast(`读取账号明细失败: ${e.message}`, "err");
+    }
+  }
+
+  async function openAccountsModal(tid, customDate = "") {
+    acctModalTaskId = tid;
+    acctModalDate = String(customDate || "").trim();
+    acctModalData = null;
+    acctStatusFilter = "all";
+    acctSelectedSet = new Set();
+    const searchEl = document.getElementById("acctSearchInput");
+    if (searchEl) searchEl.value = "";
+    const forceEl = document.getElementById("acctRerunForce");
+    if (forceEl) forceEl.checked = false;
+    const task = getTaskObjById(tid);
+    const parsed = parseArgsFlags((task && task.args) || "");
+    const wEl = document.getElementById("acctRerunWorkers");
+    if (wEl) wEl.value = parsed.workers > 0 ? parsed.workers : 0;
+    renderAccountsModal();
+    document.getElementById("accountsModal").classList.add("open");
+    await refreshAccountsModal();
+  }
+
+  function buildRerunOverrideArgs(task, rangeStr) {
+    const prof = (task && task.cli_profile) ? task.cli_profile : defaultCliProfile(task?.type || "python");
+    const baseArgs = (task && task.args) || "";
+    const parsed = parseArgsFlags(baseArgs);
+    const customW = parseInt(document.getElementById("acctRerunWorkers")?.value, 10) || 0;
+    const finalW = customW > 0 ? customW : (parsed.workers > 0 ? parsed.workers : 0);
+    let argsStr = composeArgsFromFields(prof, parsed.action, finalW, rangeStr, baseArgs);
+    const forceChecked = Boolean(document.getElementById("acctRerunForce")?.checked);
+    if (forceChecked && !/(?:^|\s)--force(?:\s|$)/.test(argsStr)) {
+      argsStr = `${argsStr} --force`.trim();
+    }
+    return argsStr;
+  }
+
+  async function triggerAccountsRerun(indices, label) {
+    const rangeStr = compressIndices(indices);
+    if (!rangeStr) {
+      toast("没有可重跑的有效账号序号", "err");
+      return;
+    }
+    const task = getTaskObjById(acctModalTaskId) || { id: acctModalTaskId, name: acctModalTaskId, type: "python", args: "--auto --range all" };
+    const overrideArgs = buildRerunOverrideArgs(task, rangeStr);
+    const dateWarn = (acctModalData && !acctModalData.is_today)
+      ? `\n⚠️ 注意：当前查看的是历史日期 ${acctModalData.date} 的明细，本次将在 Mac 立即触发补跑。`
+      : "";
+    const ok = confirm(
+      `确认在 Mac 后台对「${task.name || acctModalTaskId}」执行【${label}】？\n\n` +
+      `账号范围 (${indices.length} 个): ${rangeStr}\n` +
+      `拟下发参数: ${overrideArgs}${dateWarn}`
+    );
+    if (!ok) return;
+    try {
+      const res = await apiJson("/api/mac/run", {
+        method: "POST",
+        body: JSON.stringify({ id: acctModalTaskId, override_args: overrideArgs }),
+      });
+      closeModal("accountsModal");
+      toast(res.message || `已在 Mac 启动「${acctModalTaskId}」重跑 (${rangeStr})`, "ok", 5500);
+      selectLogGroup(acctModalTaskId, true);
+      await loadMacOverview();
+    } catch (e) {
+      toast(`触发重跑失败: ${e.message}`, "err", 6500);
+    }
+  }
+
+  async function rerunFailedAccounts() {
+    const failedIds = (acctModalData && Array.isArray(acctModalData.failed_indices)) ? acctModalData.failed_indices : [];
+    await triggerAccountsRerun(failedIds, "一键重跑失败账号");
+  }
+
+  async function rerunSelectedAccounts() {
+    const picked = [...acctSelectedSet];
+    await triggerAccountsRerun(picked, "重跑已勾选账号");
+  }
+
+  // ===== Mac 权威计费账本累计花费 Gas 只读聚合 =====
+  let gasSummaryData = null;
+
+  function fmtGasQty(val) {
+    const num = Number(val);
+    if (!Number.isFinite(num) || num <= 0) return "0";
+    if (num >= 1) return num.toFixed(4).replace(/\.?0+$/, "");
+    if (num >= 0.0001) return num.toFixed(6).replace(/\.?0+$/, "");
+    return num.toFixed(8).replace(/\.?0+$/, "");
+  }
+
+  function mergeGasAssetMaps(m1, m2) {
+    const out = {};
+    for (const src of [m1, m2]) {
+      if (!src || typeof src !== "object") continue;
+      for (const [sym, raw] of Object.entries(src)) {
+        const n = Number(raw);
+        if (Number.isFinite(n) && n > 0) {
+          out[sym] = (out[sym] || 0) + n;
+        }
+      }
+    }
+    return out;
+  }
+
+  function formatGasAssetsText(assetObj) {
+    const entries = Object.entries(assetObj || {}).filter(([, v]) => Number(v) > 0);
+    if (!entries.length) return "";
+    return entries.map(([sym, v]) => `${fmtGasQty(v)} ${sym}`).join(" + ");
+  }
+
+  function formatPriceSourceLabel(src) {
+    if (src === "binance") return "Binance 实时行情";
+    if (src === "coingecko") return "CoinGecko 实时行情";
+    if (src === "billing_quote") return "Mac 账本报价";
+    if (src === "cache") return "本地行情缓存";
+    return "未知来源";
+  }
+
+  function buildEstimateTooltip(g, est) {
+    if (!est || !est.available) return "";
+    const pxStr = (est.token_price_usd !== null && est.token_price_usd !== undefined)
+      ? `$${Number(est.token_price_usd).toFixed(2)} (${formatPriceSourceLabel(est.price_source)})`
+      : "暂无报价";
+    const usdStr = (est.estimated_gas_usd !== null && est.estimated_gas_usd !== undefined)
+      ? ` ≈ $${Number(est.estimated_gas_usd).toFixed(2)}`
+      : "";
+    const lines = [`自动预估（${g.network || ""} 链上真实回执抽样均值）`];
+    const bds = Array.isArray(est.breakdown) ? est.breakdown : [];
+    if (bds.length > 0) {
+      for (const b of bds) {
+        const bUsd = (b.estimated_gas_usd !== null && b.estimated_gas_usd !== undefined)
+          ? ` (≈ $${Number(b.estimated_gas_usd).toFixed(2)})`
+          : "";
+        lines.push(`· ${b.label}: ${b.count} 次 × ${b.avg_gas_native} ${est.gas_symbol} = ${fmtGasQty(b.estimated_gas_native)} ${est.gas_symbol}${bUsd}`);
+      }
+    } else {
+      lines.push(`历史成功签到: ${est.checkin_count} 次 (${est.checkin_days} 天)`);
+      lines.push(`单次平均 Gas: ${est.avg_gas_native} ${est.gas_symbol} (样本 ${est.sample_count} 笔)`);
+    }
+    lines.push(`当前 ${est.gas_symbol} 价格: ${pxStr}`);
+    lines.push(`累计预估合计: ${fmtGasQty(est.estimated_gas_native)} ${est.gas_symbol}${usdStr}`);
+    return lines.join("\n");
+  }
+
+  function renderProjectGasChip(tid) {
+    if (!gasSummaryData || !gasSummaryData.available || !gasSummaryData.projects) return "";
+    const g = gasSummaryData.projects[tid];
+    if (!g) return "";
+    const mainMap = mergeGasAssetMaps(g.gas_by_asset, g.unpriced_gas_by_asset);
+    const mainTxt = formatGasAssetsText(mainMap);
+    if (mainTxt) {
+      const usdTip = Number(g.gas_usd || 0) > 0 ? ` (≈ $${Number(g.gas_usd).toFixed(2)})` : "";
+      return `<span class="gas-chip" title="累计主网真 Gas 花费（来自 Mac 计费账本）: ${esc(mainTxt + usdTip)}">⛽ ${esc(mainTxt)}</span>`;
+    }
+    const est = g.estimate;
+    if (est && est.available) {
+      const tip = buildEstimateTooltip(g, est);
+      const shortVal = (est.estimated_gas_usd !== null && est.estimated_gas_usd !== undefined)
+        ? `≈$${Number(est.estimated_gas_usd).toFixed(2)}`
+        : `≈${fmtGasQty(est.estimated_gas_native)} ${est.gas_symbol}`;
+      return `<span class="gas-chip" title="${esc(tip)}">⛽ ${esc(shortVal)}</span>`;
+    }
+    return "";
+  }
+
+  function renderProjectGasCell(tid) {
+    if (!gasSummaryData) {
+      return `<span class="sub-muted">读取中...</span>`;
+    }
+    if (!gasSummaryData.available || !gasSummaryData.projects) {
+      return `<span class="sub-muted">-</span>`;
+    }
+    const g = gasSummaryData.projects[tid];
+    if (!g) {
+      return `<span class="sub-muted">-</span>`;
+    }
+    const mainMap = mergeGasAssetMaps(g.gas_by_asset, g.unpriced_gas_by_asset);
+    const mainTxt = formatGasAssetsText(mainMap);
+    const usd = Number(g.gas_usd || 0);
+    const unpCnt = Number(g.unpriced_count || 0);
+    const est = g.estimate;
+
+    if (mainTxt) {
+      let sub = "";
+      if (usd > 0) {
+        sub = `≈ $${usd.toFixed(2)}${unpCnt > 0 ? ` · +${unpCnt}笔待定价` : " · 账本"}`;
+      } else if (unpCnt > 0) {
+        sub = `待补汇率 (${unpCnt}笔)`;
+      } else {
+        sub = `${g.network || "主网"} · 账本`;
+      }
+      const extraTip = (est && est.available) ? `\n\n--- 自动预估对照 ---\n${buildEstimateTooltip(g, est)}` : "";
+      return `
+        <div class="gas-main" title="网络: ${esc(g.network || "-")} · 来源: Mac 计费账本${esc(extraTip)}">⛽ ${esc(mainTxt)}</div>
+        <div class="gas-sub">${esc(sub)}</div>`;
+    }
+
+    if (est && est.available) {
+      const tip = buildEstimateTooltip(g, est);
+      const estQty = fmtGasQty(est.estimated_gas_native);
+      const usdPart = (est.estimated_gas_usd !== null && est.estimated_gas_usd !== undefined)
+        ? `≈ $${Number(est.estimated_gas_usd).toFixed(2)} · `
+        : "";
+      const cntPart = Number(est.invite_count || 0) > 0
+        ? `签${est.checkin_count}+邀${est.invite_count}`
+        : `${est.checkin_count}次`;
+      return `
+        <div class="gas-main" title="${esc(tip)}">⛽ ≈${esc(estQty)} ${esc(est.gas_symbol)}<span class="gas-est-tag">估</span></div>
+        <div class="gas-sub" title="${esc(tip)}">${esc(usdPart)}${esc(cntPart)}</div>`;
+    }
+
+    const testTxt = formatGasAssetsText(g.testnet_gas_by_asset);
+    if (testTxt) {
+      return `
+        <div class="mono" style="color:#c4b5fd;font-size:13px;">🧪 ${esc(testTxt)}</div>
+        <div class="gas-sub">测试网 · ${esc(g.network || "-")}</div>`;
+    }
+
+    if (g.gas_type === "offchain") {
+      return `<span class="pill off" title="链下任务无需消耗链上 Gas">免 Gas</span>`;
+    }
+    if (g.gas_type === "testnet") {
+      return `
+        <div class="mono sub-muted">0 ${esc(g.gas_symbol || "Gas")}</div>
+        <div class="gas-sub">测试网 · ${esc(g.network || "-")}</div>`;
+    }
+    return `
+      <div class="mono" style="color:#cbd5e1;">0 ${esc(g.gas_symbol || "Gas")}</div>
+      <div class="gas-sub">${esc(g.network || "主网")} · 暂无签到Tx</div>`;
+  }
+
+  function renderGasTotalBadge() {
+    const el = document.getElementById("tableGasTotalBadge");
+    if (!el) return;
+    if (!gasSummaryData || !gasSummaryData.available || !gasSummaryData.totals) {
+      el.style.display = "none";
+      return;
+    }
+    const t = gasSummaryData.totals;
+    const actualMap = mergeGasAssetMaps(t.gas_by_asset, t.unpriced_gas_by_asset);
+    const combMap = (t.combined_by_asset && Object.keys(t.combined_by_asset).length)
+      ? t.combined_by_asset
+      : actualMap;
+    const combTxt = formatGasAssetsText(combMap);
+    const combUsd = Number(t.combined_usd !== undefined ? t.combined_usd : (t.gas_usd || 0));
+    const estProjCnt = Number(t.estimated_projects_count || 0);
+    const prices = t.prices_usd || {};
+    const pxParts = Object.entries(prices).map(([sym, p]) => `${sym} $${Number(p).toFixed(2)}`);
+    const tipLines = [];
+    if (pxParts.length) {
+      tipLines.push(`当前币价 (${formatPriceSourceLabel(t.price_source)}): ${pxParts.join(" · ")}`);
+    }
+    if (t.price_updated_at) {
+      tipLines.push(`行情更新时间: ${t.price_updated_at}`);
+    }
+    tipLines.push("包含 Mac 计费账本已入账真 Gas + 未同步主网项目的自动预估 Gas；点击前往管理计费账本");
+    el.title = tipLines.join("\n");
+
+    el.style.display = "inline-flex";
+    if (combTxt) {
+      el.className = "capsule clickable warn";
+      const label = estProjCnt > 0 ? "累计预估 Gas" : "累计真 Gas";
+      const usdPart = combUsd > 0 ? ` (≈ $${combUsd.toFixed(2)})` : "";
+      el.textContent = `⛽ ${label}: ${combTxt}${usdPart}`;
+    } else {
+      el.className = "capsule clickable";
+      el.textContent = "⛽ 累计真 Gas: 0（点此前往计费账本同步）";
+    }
+  }
+
+  async function loadMacGasSummary(forceRefresh = false, showToast = false) {
+    const btn = document.getElementById("refreshGasBtn");
+    if (btn && showToast) {
+      btn.disabled = true;
+      btn.textContent = "⏳ 计算中...";
+    }
+    try {
+      const q = forceRefresh ? "?refresh=1" : "";
+      gasSummaryData = await apiJson(`/api/mac/gas-summary${q}`);
+      renderGasTotalBadge();
+      if (localData) renderLocal();
+      if (macData && macData.daily_report) renderDailyReport();
+      if (showToast) {
+        const cnt = Number(gasSummaryData?.totals?.estimated_projects_count || 0);
+        const usd = Number(gasSummaryData?.totals?.combined_usd || 0);
+        toast(`✅ 已重算累计 Gas（覆盖 ${cnt} 个主网签到项目，合计 ≈ $${usd.toFixed(2)}）`, "ok", 3800);
+      }
+    } catch (e) {
+      if (showToast) toast(`重算 Gas 失败: ${e.message}`, "err");
+    } finally {
+      if (btn && showToast) {
+        btn.disabled = false;
+        btn.textContent = "🔄 重算 Gas";
+      }
+    }
+  }
+
   restoreDeployStatusBanner();
   refreshAll();
   setInterval(() => {
     if (autoLogEnabled && macData && macData.online) loadMacOverview();
   }, 3000);
+  setInterval(() => {
+    loadProxyPool(false);
+    loadMacGasSummary(false);
+  }, 30000);
 </script>
 </body>
 </html>

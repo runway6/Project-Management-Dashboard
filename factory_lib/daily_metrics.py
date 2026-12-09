@@ -8,10 +8,13 @@
 """
 from __future__ import annotations
 
+import copy
 import csv
+import json
+import os
 import re
 import shlex
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
@@ -40,6 +43,12 @@ AUTH_HINT_RE = re.compile(
     re.IGNORECASE,
 )
 _LAUNCH_COUNT_CACHE: dict[tuple[str, int, int], int] = {}
+_CSV_SUMMARY_CACHE: dict[tuple[str, int, int, str, str], Optional[dict[str, Any]]] = {}
+_LOG_DURATION_CACHE: dict[tuple[str, int, int], Optional[float]] = {}
+_LOG_AUTH_CACHE: dict[tuple[str, int, int], str] = {}
+_ELAPSED_IN_LOG_RE = re.compile(r"(?:运行完成|执行完成|耗时)[^\d]{0,12}(\d+(?:\.\d+)?)\s*(?:s|秒)\b", re.IGNORECASE)
+_FULL_TS_RE = re.compile(r"\[(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})(?:\s*UTC)?\]")
+_SHORT_TS_RE = re.compile(r"^\[(\d{2}):(\d{2}):(\d{2})\]")
 _SENSITIVE_REASON_RE = re.compile(
     r"(bearer\s+[A-Za-z0-9._\-]+|(?:token|cookie|session|key|secret|auth)\s*[:=]\s*\S+|0x[0-9a-fA-F]{16,})",
     re.IGNORECASE,
@@ -427,6 +436,322 @@ def summarize_project_csv(
     }
 
 
+def summarize_project_csv_cached(
+    csv_path: Path,
+    target_date: Optional[str] = None,
+    *,
+    range_filter: Optional[IndexRangeFilter] = None,
+) -> Optional[dict[str, Any]]:
+    """带 (path, mtime_ns, size, date, range) 内存缓存的 CSV 台账统计，避免 14 天心跳条高频重复读盘。"""
+    p = Path(csv_path)
+    if not p.is_file():
+        return None
+    try:
+        st = p.stat()
+        range_sig = ",".join(f"{a}-{b}" for a, b in range_filter.spans) if range_filter is not None else "all"
+        key = (str(p.resolve()), int(st.st_mtime_ns), int(st.st_size), str(target_date or ""), range_sig)
+    except OSError:
+        return summarize_project_csv(p, target_date=target_date, range_filter=range_filter)
+
+    if key in _CSV_SUMMARY_CACHE:
+        cached = _CSV_SUMMARY_CACHE[key]
+        return copy.deepcopy(cached) if cached is not None else None
+
+    res = summarize_project_csv(p, target_date=target_date, range_filter=range_filter)
+    if len(_CSV_SUMMARY_CACHE) >= 2048:
+        _CSV_SUMMARY_CACHE.clear()
+    _CSV_SUMMARY_CACHE[key] = copy.deepcopy(res) if res is not None else None
+    return res
+
+
+def _safe_duration_file(shared_dir: Path, task_id: str) -> Optional[Path]:
+    tid = str(task_id or "").strip()
+    if not tid or not SAFE_TASK_ID_RE.fullmatch(tid):
+        return None
+    dur_dir = Path(shared_dir) / "scheduler" / "durations"
+    return dur_dir / f"{tid}.json"
+
+
+def record_task_duration(
+    shared_dir: Path,
+    task_id: str,
+    elapsed_sec: float,
+    status: str,
+    *,
+    utc_date: str = "",
+    utc_time_str: str = "",
+    max_entries: int = 14,
+) -> None:
+    """按项目独立文件原子追加运行耗时记录，消除多任务并发结束写同一文件的共享状态竞争。"""
+    fp = _safe_duration_file(shared_dir, task_id)
+    if fp is None or elapsed_sec is None or float(elapsed_sec) < 0:
+        return
+    now_dt = datetime.now(timezone.utc)
+    day_str = str(utc_date or "").strip() or now_dt.strftime("%Y-%m-%d")
+    tm_str = str(utc_time_str or "").strip() or now_dt.strftime("%H:%M:%S UTC")
+
+    history: list[dict[str, Any]] = []
+    if fp.is_file():
+        try:
+            raw = json.loads(fp.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and isinstance(raw.get("history"), list):
+                history = [x for x in raw["history"] if isinstance(x, dict)]
+        except Exception:
+            history = []
+
+    history.append({
+        "date": day_str,
+        "utc_time": tm_str,
+        "sec": round(float(elapsed_sec), 2),
+        "status": str(status or "UNKNOWN").upper(),
+    })
+    history = history[-max(2, int(max_entries)) :]
+    try:
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        tmp = fp.parent / f".{fp.name}.{os.getpid()}.tmp"
+        tmp.write_text(json.dumps({"task_id": task_id, "history": history}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, fp)
+    except OSError:
+        pass
+
+
+def _estimate_duration_from_log(log_path: Path) -> Optional[float]:
+    """从单个项目日志文件提取真实运行耗时（优先显式耗时摘要，回退首尾时间戳差值，带 mtime 缓存）。"""
+    if not log_path.is_file():
+        return None
+    try:
+        st = log_path.stat()
+        key = (str(log_path.resolve()), int(st.st_mtime_ns), int(st.st_size))
+    except OSError:
+        return None
+    if key in _LOG_DURATION_CACHE:
+        return _LOG_DURATION_CACHE[key]
+
+    sec_val: Optional[float] = None
+    try:
+        size = st.st_size
+        with open(log_path, "rb") as f:
+            head_raw = f.read(min(size, 8192))
+            if size > 65536:
+                f.seek(size - 65536)
+                tail_raw = f.read()
+            else:
+                f.seek(0)
+                tail_raw = f.read()
+        tail_txt = tail_raw.decode("utf-8", errors="replace")
+        matches = _ELAPSED_IN_LOG_RE.findall(tail_txt)
+        if matches:
+            cand = float(matches[-1])
+            if 0 < cand <= 86400:
+                sec_val = round(cand, 1)
+        if sec_val is None:
+            head_txt = head_raw.decode("utf-8", errors="replace")
+            full_h = _FULL_TS_RE.search(head_txt)
+            full_t_all = _FULL_TS_RE.findall(tail_txt)
+            if full_h and full_t_all:
+                dt0 = datetime.strptime(full_h.group(1), "%Y-%m-%d %H:%M:%S")
+                dt1 = datetime.strptime(full_t_all[-1], "%Y-%m-%d %H:%M:%S")
+                diff = (dt1 - dt0).total_seconds()
+                if 1.0 <= diff <= 43200:
+                    sec_val = round(diff, 1)
+            if sec_val is None:
+                sh_h = next((_SHORT_TS_RE.match(ln.strip()) for ln in head_txt.splitlines() if _SHORT_TS_RE.match(ln.strip())), None)
+                sh_t = None
+                for ln in reversed(tail_txt.splitlines()):
+                    m = _SHORT_TS_RE.match(ln.strip())
+                    if m:
+                        sh_t = m
+                        break
+                if sh_h and sh_t:
+                    s0 = int(sh_h.group(1)) * 3600 + int(sh_h.group(2)) * 60 + int(sh_h.group(3))
+                    s1 = int(sh_t.group(1)) * 3600 + int(sh_t.group(2)) * 60 + int(sh_t.group(3))
+                    diff = s1 - s0 if s1 >= s0 else (s1 + 86400 - s0)
+                    if 1 <= diff <= 43200:
+                        sec_val = float(diff)
+    except Exception:
+        sec_val = None
+
+    if len(_LOG_DURATION_CACHE) >= 1024:
+        _LOG_DURATION_CACHE.clear()
+    _LOG_DURATION_CACHE[key] = sec_val
+    return sec_val
+
+
+def build_project_duration_trend(
+    shared_dir: Path,
+    logs_dir: Path,
+    task_id: str,
+    *,
+    current_elapsed_sec: Optional[float] = None,
+    current_date: str = "",
+    current_status: str = "",
+) -> dict[str, Any]:
+    """构建项目近 7 次耗时趋势与慢速预警（优先独立持久化记录，自动从历史日志回填兜底）。"""
+    items: list[dict[str, Any]] = []
+    fp = _safe_duration_file(shared_dir, task_id)
+    if fp is not None and fp.is_file():
+        try:
+            raw = json.loads(fp.read_text(encoding="utf-8"))
+            for row in raw.get("history") or []:
+                if isinstance(row, dict) and isinstance(row.get("sec"), (int, float)) and float(row["sec"]) > 0:
+                    items.append({
+                        "date": str(row.get("date") or ""),
+                        "sec": round(float(row["sec"]), 1),
+                        "status": str(row.get("status") or "SUCCESS"),
+                    })
+        except Exception:
+            items = []
+
+    if len(items) < 2 and SAFE_TASK_ID_RE.fullmatch(str(task_id or "").strip()):
+        existing_dates = {x["date"] for x in items if x.get("date")}
+        proj_log_dir = Path(logs_dir) / "projects" / task_id
+        log_cands: list[tuple[str, Path]] = []
+        if proj_log_dir.is_dir():
+            for lf in proj_log_dir.glob("*.log"):
+                d_str = _extract_date_from_name(lf.name)
+                if d_str and d_str not in existing_dates:
+                    log_cands.append((d_str, lf))
+        log_cands.sort(key=lambda x: x[0])
+        for d_str, lf in log_cands[-7:]:
+            est = _estimate_duration_from_log(lf)
+            if est is not None and est > 0:
+                items.append({"date": d_str, "sec": est, "status": "LOG"})
+                existing_dates.add(d_str)
+        items.sort(key=lambda x: x.get("date") or "")
+
+    if current_elapsed_sec is not None and float(current_elapsed_sec) > 0:
+        c_sec = round(float(current_elapsed_sec), 1)
+        if not items or (items[-1].get("date") != current_date or abs(float(items[-1]["sec"]) - c_sec) > 1.0):
+            items.append({
+                "date": current_date,
+                "sec": c_sec,
+                "status": str(current_status or "SUCCESS"),
+            })
+
+    recent = items[-7:]
+    if not recent:
+        return {"last_sec": None, "avg_sec": None, "ratio": None, "is_slow": False, "history": []}
+
+    last_sec = float(recent[-1]["sec"])
+    baseline_pool = [float(x["sec"]) for x in recent[:-1]] if len(recent) >= 2 else [last_sec]
+    avg_all = round(sum(float(x["sec"]) for x in recent) / len(recent), 1)
+    base_avg = sum(baseline_pool) / len(baseline_pool) if baseline_pool else last_sec
+    ratio = round(last_sec / base_avg, 2) if base_avg > 0 else 1.0
+    is_slow = bool(len(recent) >= 2 and ratio >= 1.8 and last_sec >= 60.0 and (last_sec - base_avg) >= 30.0)
+    return {
+        "last_sec": round(last_sec, 1),
+        "avg_sec": avg_all,
+        "ratio": ratio,
+        "is_slow": is_slow,
+        "history": recent,
+    }
+
+
+def detect_project_auth_expired(
+    logs_dir: Path,
+    task_id: str,
+    utc_date: str,
+    *,
+    recent_errors: Sequence[str] = (),
+    all_done_clean: bool = False,
+) -> tuple[bool, str]:
+    """检测项目当日是否存在未愈合的鉴权/Cookie/Token 过期报错（若已 100% 全部完成则不误报）。"""
+    if all_done_clean:
+        return False, ""
+    for err in reversed(list(recent_errors or [])):
+        if AUTH_HINT_RE.search(err):
+            return True, sanitize_reason_text(err)
+
+    for p in _candidate_task_log_paths(Path(logs_dir), task_id, utc_date):
+        if not p.is_file():
+            continue
+        try:
+            st = p.stat()
+            key = (str(p.resolve()), int(st.st_mtime_ns), int(st.st_size))
+            if key in _LOG_AUTH_CACHE:
+                hit = _LOG_AUTH_CACHE[key]
+            else:
+                size = st.st_size
+                with open(p, "rb") as fp:
+                    if size > 128 * 1024:
+                        fp.seek(size - 128 * 1024)
+                    raw = fp.read()
+                text = raw.decode("utf-8", errors="replace")
+                hit = ""
+                for ln in reversed(text.splitlines()):
+                    if AUTH_HINT_RE.search(ln):
+                        hit = sanitize_reason_text(ln.strip())
+                        break
+                if len(_LOG_AUTH_CACHE) >= 1024:
+                    _LOG_AUTH_CACHE.clear()
+                _LOG_AUTH_CACHE[key] = hit
+            if hit:
+                return True, hit
+        except Exception:
+            pass
+    return False, ""
+
+
+def build_project_heartbeat_14d(
+    safe_data_dirs: Sequence[Path],
+    logs_dir: Path,
+    task_id: str,
+    target_date: str,
+    *,
+    range_filter: Optional[IndexRangeFilter] = None,
+    current_day_cell: Optional[Mapping[str, Any]] = None,
+    days: int = 14,
+) -> list[dict[str, Any]]:
+    """生成从 `target_date - (days-1)` 到 `target_date` 的连续公历日健康心跳色块数组（左旧 -> 右新）。"""
+    try:
+        end_dt = datetime.strptime(target_date, "%Y-%m-%d")
+    except ValueError:
+        end_dt = datetime.now(timezone.utc)
+
+    cells: list[dict[str, Any]] = []
+    span = max(1, min(int(days), 30))
+    for offset in range(span - 1, -1, -1):
+        d_str = (end_dt - timedelta(days=offset)).strftime("%Y-%m-%d")
+        if d_str == target_date and current_day_cell is not None:
+            cells.append(dict(current_day_cell))
+            continue
+
+        csv_stats: Optional[dict[str, Any]] = None
+        for sdir in safe_data_dirs:
+            for cand in (sdir / "daily" / f"daily_tasks_{d_str}.csv", sdir / f"daily_tasks_{d_str}.csv"):
+                resolved = _safe_resolve_inside(cand, sdir)
+                if resolved is not None and resolved.is_file():
+                    csv_stats = summarize_project_csv_cached(resolved, target_date=d_str, range_filter=range_filter)
+                    if csv_stats is not None:
+                        break
+            if csv_stats is not None:
+                break
+
+        if csv_stats is not None:
+            tot = int(csv_stats["total"])
+            done = int(csv_stats["success"]) + int(csv_stats.get("skipped_done", csv_stats["skipped"]))
+            fail = int(csv_stats["failed"])
+            rate = round(done / tot * 100, 1) if tot > 0 else None
+            if tot > 0 and fail == 0 and done >= tot:
+                st = "ok"
+            elif done > 0 and (fail > 0 or done < tot):
+                st = "partial"
+            elif fail > 0 and done == 0:
+                st = "fail"
+            else:
+                st = "none"
+            cells.append({"date": d_str, "state": st, "done": done, "total": tot, "failed": fail, "rate": rate})
+        else:
+            launches = count_launches_from_logs(logs_dir, task_id, d_str)
+            if launches > 0:
+                errs = extract_recent_errors(logs_dir, task_id, d_str, limit=1)
+                st = "fail" if errs else "ok"
+            else:
+                st = "none"
+            cells.append({"date": d_str, "state": st, "done": 0, "total": 0, "failed": 0, "rate": None})
+    return cells
+
+
 def _candidate_task_log_paths(logs_dir: Path, task_id: str, utc_date: str) -> list[Path]:
     tid = str(task_id or "").strip()
     if not tid or not SAFE_TASK_ID_RE.fullmatch(tid):
@@ -542,11 +867,15 @@ def build_daily_report(
     utc_date: Optional[str] = None,
     active_task: Optional[Mapping[str, Any]] = None,
     active_tasks: Optional[Sequence[Mapping[str, Any]]] = None,
+    now_utc: Optional[datetime] = None,
+    max_concurrent: int = 5,
 ) -> dict[str, Any]:
-    """生成完整每日统计日报：每项目完成度、成功率、启动次数、动作战果、历史日期及 Markdown 日报。"""
+    """生成完整每日统计日报：每项目完成度、成功率、14天健康心跳、耗时趋势、鉴权/漏跑状态及 Markdown 日报。"""
     root_dir = Path(root_dir)
     shared_dir, logs_dir = _resolve_logs_and_shared_dirs(root_dir)
-    today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    now_dt = now_utc.astimezone(timezone.utc) if isinstance(now_utc, datetime) else datetime.now(timezone.utc)
+    today_utc = now_dt.strftime("%Y-%m-%d")
+    now_utc_minutes = now_dt.hour * 60 + now_dt.minute
 
     target_date = str(utc_date or "").strip() or str(daily_state.get("utc_date") or today_utc)
     if not SAFE_DATE_RE.fullmatch(target_date):
@@ -578,6 +907,8 @@ def build_daily_report(
     acc_pending = 0
     acc_skipped = 0
     actions_total = {"发币": 0, "买入": 0, "卖出": 0, "清仓": 0}
+    overdue_list: list[dict[str, Any]] = []
+    auth_expired_list: list[dict[str, Any]] = []
 
     for t in tasks:
         tid = str(t.get("id") or "").strip()
@@ -614,7 +945,7 @@ def build_daily_report(
                 continue
             resolved_csv = _safe_resolve_inside(cand_csv, safe_csv)
             if resolved_csv is not None and resolved_csv.is_file():
-                csv_stats = summarize_project_csv(resolved_csv, target_date=target_date, range_filter=range_filter)
+                csv_stats = summarize_project_csv_cached(resolved_csv, target_date=target_date, range_filter=range_filter)
                 if csv_stats is not None:
                     break
 
@@ -700,7 +1031,35 @@ def build_daily_report(
         else:
             status = "PENDING"
 
-        # 统一 4 态口径供前端使用: running | error | completed | pending
+        # 逾期未启动（漏跑）检测：仅针对今日已启用项目，过排期+宽限期仍 0 启动、0 进度且非满并发排队
+        schedule_health = "ok"
+        overdue_minutes = 0
+        utime_str = str(t.get("utc_time") or "").strip()
+        if (
+            target_date == today_utc
+            and enabled
+            and status == "PENDING"
+            and launch_count == 0
+            and p_done == 0
+            and p_failed == 0
+            and not is_active_now
+            and re.fullmatch(r"^(?:[01]\d|2[0-3]):[0-5]\d$", utime_str)
+        ):
+            sh_h, sh_m = utime_str.split(":", 1)
+            sched_min = int(sh_h) * 60 + int(sh_m)
+            try:
+                grace_min = max(5, min(int(t.get("grace_minutes", 30) or 30), 720))
+            except (TypeError, ValueError):
+                grace_min = 30
+            if now_utc_minutes >= sched_min + grace_min:
+                if len(active_tids) >= max(1, int(max_concurrent)):
+                    schedule_health = "queued_slot"
+                else:
+                    schedule_health = "overdue"
+                    overdue_minutes = now_utc_minutes - sched_min
+                    status = "OVERDUE"
+
+        # 统一 4 态口径供前端使用: running | error | warn | completed | pending
         all_done_clean = p_total > 0 and p_done == p_total and p_failed == 0 and p_pending == 0 and p_running == 0
         if is_active_now:
             ui_status = "running"
@@ -712,6 +1071,8 @@ def build_daily_report(
             or status in ("FAILED", "ERROR", "TIMEOUT", "PARTIAL")
         ):
             ui_status = "error"
+        elif status == "OVERDUE":
+            ui_status = "warn"
         else:
             ui_status = "pending"
 
@@ -719,6 +1080,71 @@ def build_daily_report(
             running_projects += 1
 
         recent_errors = extract_recent_errors(logs_dir, tid, target_date, limit=3)
+        has_unhealed_issue = bool(p_failed > 0 or status in ("FAILED", "PARTIAL", "ERROR", "TIMEOUT"))
+        auth_expired, auth_error_hint = (
+            detect_project_auth_expired(
+                logs_dir,
+                tid,
+                target_date,
+                recent_errors=recent_errors,
+                all_done_clean=all_done_clean,
+            )
+            if (has_unhealed_issue or (launch_count > 0 and p_done == 0 and not all_done_clean))
+            else (False, "")
+        )
+        if schedule_health == "overdue":
+            overdue_list.append({
+                "id": tid,
+                "name": tname,
+                "utc_time": utime_str,
+                "overdue_minutes": overdue_minutes,
+            })
+        if auth_expired:
+            auth_expired_list.append({
+                "id": tid,
+                "name": tname,
+                "hint": auth_error_hint,
+            })
+
+        if is_active_now:
+            cur_hb_state = "running"
+        elif all_done_clean or (p_total == 0 and status == "SUCCESS"):
+            cur_hb_state = "ok"
+        elif status in ("FAILED", "TIMEOUT", "ERROR") and p_done == 0:
+            cur_hb_state = "fail"
+        elif p_done > 0 and (p_failed > 0 or p_done < p_total):
+            cur_hb_state = "partial"
+        elif p_failed > 0:
+            cur_hb_state = "fail"
+        else:
+            cur_hb_state = "none"
+
+        cur_hb_cell = {
+            "date": target_date,
+            "state": cur_hb_state,
+            "done": p_done,
+            "total": p_total,
+            "failed": p_failed,
+            "rate": comp_rate,
+        }
+        heartbeat_14d = build_project_heartbeat_14d(
+            safe_data_dirs,
+            logs_dir,
+            tid,
+            target_date,
+            range_filter=range_filter,
+            current_day_cell=cur_hb_cell,
+            days=14,
+        )
+        cur_elapsed = run_info.get("elapsed_sec") if (run_info and status != "RUNNING") else None
+        duration_trend = build_project_duration_trend(
+            shared_dir,
+            logs_dir,
+            tid,
+            current_elapsed_sec=cur_elapsed if isinstance(cur_elapsed, (int, float)) else None,
+            current_date=target_date,
+            current_status=status,
+        )
 
         # 生成单项目简洁业务战果摘要（兼顾交易类项目的动作次数与签到/积分/拉新类项目的积分和邀请数）
         fruit_parts: list[str] = []
@@ -765,6 +1191,12 @@ def build_daily_report(
             "elapsed_sec": run_info.get("elapsed_sec") if run_info else None,
             "last_utc_time": str(run_info.get("utc_time") or "") if run_info else "",
             "recent_errors": recent_errors,
+            "schedule_health": schedule_health,
+            "overdue_minutes": overdue_minutes,
+            "auth_expired": auth_expired,
+            "auth_error_hint": auth_error_hint,
+            "heartbeat_14d": heartbeat_14d,
+            "duration_trend": duration_trend,
         })
 
         total_launches += launch_count
@@ -811,6 +1243,10 @@ def build_daily_report(
         "overall_completion_rate": overall_completion,
         "overall_success_rate": overall_success,
         "actions_summary": actions_total,
+        "overdue_projects": len(overdue_list),
+        "overdue_list": overdue_list,
+        "auth_expired_projects": len(auth_expired_list),
+        "auth_expired_list": auth_expired_list,
     }
 
     markdown_report = _render_markdown_summary(target_date, summary, project_items)

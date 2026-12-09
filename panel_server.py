@@ -16,6 +16,7 @@ import importlib.util
 import json
 import os
 import re
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -35,10 +36,17 @@ FACTORY_DIR = Path(__file__).resolve().parent
 if str(FACTORY_DIR) not in sys.path:
     sys.path.insert(0, str(FACTORY_DIR))
 
+from factory_lib.daily_metrics import (  # noqa: E402
+    SAFE_TASK_ID_RE,
+    parse_strict_date,
+    read_sanitized_daily_accounts,
+)
+from factory_lib.gas_estimator import enrich_gas_summary_with_estimates  # noqa: E402
 from factory_lib.mac_connection import load_mac_connection, ssh_base_args  # noqa: E402
 from factory_lib.mac_control import (  # noqa: E402
     VALID_PROXY_MODES,
     fetch_mac_code_fingerprints,
+    fetch_mac_gas_summary,
     fetch_mac_log_tail,
     fetch_mac_overview,
     stop_active_mac_task,
@@ -310,6 +318,7 @@ def diff_projects_yaml(local_text: str, remote_text: Optional[str]) -> dict[str,
         ("args", "运行参数 args"),
         ("timeout_minutes", "超时(分钟)"),
         ("retry", "重试次数"),
+        ("auto_retry_failed", "失败自动补跑轮数"),
         ("name", "显示名称"),
         ("entry", "入口路径"),
         ("type", "运行类型"),
@@ -930,6 +939,7 @@ class DeployCoordinator:
         *,
         triggered_by: str = "manual",
         wait_seconds: int = 30,
+        require_idle: bool = False,
     ) -> dict[str, Any]:
         clean_only, is_all_enabled, scope_text = self._resolve_active_sync_targets(only_projects)
         started_at = time.time()
@@ -987,15 +997,25 @@ class DeployCoordinator:
                             wait_seconds=wait_seconds,
                             factory_dir=self.factory_dir,
                             on_stage=self._set_stage,
+                            require_idle=require_idle,
                         )
                     except TypeError:
-                        # 兼容测试中未声明 on_stage 参数的 mock runner
-                        res = self._deploy_runner(
-                            conn,
-                            built,
-                            wait_seconds=wait_seconds,
-                            factory_dir=self.factory_dir,
-                        )
+                        try:
+                            res = self._deploy_runner(
+                                conn,
+                                built,
+                                wait_seconds=wait_seconds,
+                                factory_dir=self.factory_dir,
+                                on_stage=self._set_stage,
+                            )
+                        except TypeError:
+                            # 兼容测试中未声明 on_stage / require_idle 参数的 mock runner
+                            res = self._deploy_runner(
+                                conn,
+                                built,
+                                wait_seconds=wait_seconds,
+                                factory_dir=self.factory_dir,
+                            )
 
             finished_at = time.time()
             elapsed = round(max(0.0, finished_at - started_at), 1)
@@ -1128,7 +1148,13 @@ class DeployCoordinator:
                 if self._state["queue"].get("active"):
                     self._wake_event.set()
 
-    def start_async_deploy(self, only_projects: list[str], *, wait_seconds: int = 30) -> tuple[bool, dict[str, Any]]:
+    def start_async_deploy(
+        self,
+        only_projects: list[str],
+        *,
+        wait_seconds: int = 30,
+        require_idle: bool = False,
+    ) -> tuple[bool, dict[str, Any]]:
         clean_only, is_all_enabled, scope_text = self._resolve_active_sync_targets(only_projects)
         with self._state_lock:
             if self._state["status"] == "running":
@@ -1163,15 +1189,26 @@ class DeployCoordinator:
         th = threading.Thread(
             target=self._execute_deploy,
             args=([] if is_all_enabled else clean_only,),
-            kwargs={"triggered_by": "manual", "wait_seconds": wait_seconds},
+            kwargs={"triggered_by": "manual", "wait_seconds": wait_seconds, "require_idle": require_idle},
             name="af-panel-deploy-worker",
             daemon=True,
         )
         th.start()
         return True, {"ok": True, "accepted": True, "deploy_state": snap}
 
-    def run_sync_deploy(self, only_projects: list[str], *, wait_seconds: int = 30) -> dict[str, Any]:
-        return self._execute_deploy(only_projects, triggered_by="manual", wait_seconds=wait_seconds)
+    def run_sync_deploy(
+        self,
+        only_projects: list[str],
+        *,
+        wait_seconds: int = 30,
+        require_idle: bool = False,
+    ) -> dict[str, Any]:
+        return self._execute_deploy(
+            only_projects,
+            triggered_by="manual",
+            wait_seconds=wait_seconds,
+            require_idle=require_idle,
+        )
 
     def _queue_watch_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -1368,10 +1405,11 @@ class ClientLifecycleManager:
             self._auto_exit = bool(enabled)
             if self._auto_exit:
                 now = time.monotonic()
-                if not self._clients and self._ever_connected and self._empty_since is None:
-                    self._empty_since = now
-                elif not self._ever_connected:
-                    # 从此刻起重新计算初始连接等待窗口，避免旧实例早早就超时被立刻关闭
+                self._prune_stale_locked(now)
+                if not self._clients:
+                    # 复用旧实例打开新标签页时，给新浏览器完整的初始连接宽限窗口，防止沿用旧 _empty_since 瞬间自杀
+                    self._ever_connected = False
+                    self._empty_since = None
                     self._started_at = now
         return self.snapshot()
 
@@ -1465,6 +1503,131 @@ class ClientLifecycleManager:
         self._stop_event.set()
 
 
+def _resolve_mac_share_dir(factory_dir: Path) -> Optional[Path]:
+    """解析可选的远端 Mac 共享挂载目录（优先环境变量 AUTO_FACTORY_MAC_SHARE_DIR，不硬编码个人盘符）。"""
+    env_dir = os.environ.get("AUTO_FACTORY_MAC_SHARE_DIR", "").strip()
+    if env_dir:
+        cand = Path(env_dir).expanduser()
+        try:
+            if cand.is_dir():
+                return cand
+        except OSError:
+            return None
+    if os.name == "nt" and Path(factory_dir).resolve() == FACTORY_DIR.resolve():
+        default_win_share = Path("M:/")
+        try:
+            if default_win_share.is_dir():
+                return default_win_share
+        except OSError:
+            return None
+    return None
+
+
+def _read_proxy_pool_status(factory_dir: Path) -> dict[str, Any]:
+    """只读读取代理池活端口快照（优先自定义环境变量与 Mac 共享目录，回退本地快照）。"""
+    resolved = Path(factory_dir).resolve()
+    candidates: list[tuple[Path, str]] = []
+    env_snap = os.environ.get("AUTO_FACTORY_PROXY_SNAPSHOT", "").strip()
+    if env_snap:
+        candidates.append((Path(env_snap).expanduser(), "自定义快照"))
+    mac_share = _resolve_mac_share_dir(resolved)
+    if mac_share is not None:
+        candidates.append((mac_share / "live_clash_ports.json", "Mac 共享代理池"))
+    candidates.append((resolved / "shared" / "live_clash_ports.json", "共享代理池"))
+    candidates.append((resolved / "live_clash_ports.json", "本机代理池"))
+
+    snap_path: Optional[Path] = None
+    location = ""
+    for cand, loc in candidates:
+        try:
+            if cand.is_file():
+                snap_path = cand.resolve()
+                location = loc
+                break
+        except OSError:
+            continue
+
+    if snap_path is None:
+        return {
+            "ok": True,
+            "available": False,
+            "live_count": 0,
+            "total_listeners": 0,
+            "port_range": "",
+            "median_latency_ms": None,
+            "unique_ip_count": None,
+            "subnet_24_count": None,
+            "updated_at": "",
+            "source": "",
+            "location": "",
+        }
+
+    try:
+        raw = json.loads(snap_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return {
+            "ok": True,
+            "available": False,
+            "live_count": 0,
+            "total_listeners": 0,
+            "port_range": "",
+            "median_latency_ms": None,
+            "unique_ip_count": None,
+            "subnet_24_count": None,
+            "updated_at": "",
+            "source": "",
+            "location": location,
+            "error": f"快照解析失败: {exc}",
+        }
+
+    ports = [int(p) for p in (raw.get("ports") or []) if str(p).isdigit()]
+    port_range = f"{min(ports)}–{max(ports)}" if ports else ""
+    lat_map = raw.get("latency_ms") if isinstance(raw.get("latency_ms"), dict) else {}
+    lat_vals = [float(v) for v in lat_map.values() if isinstance(v, (int, float))]
+    median_ms = round(statistics.median(lat_vals), 1) if lat_vals else None
+    unique_ip_count = raw.get("unique_ip_count") if isinstance(raw.get("unique_ip_count"), int) else None
+    subnet_24_count = raw.get("subnet_24_count") if isinstance(raw.get("subnet_24_count"), int) else None
+
+    return {
+        "ok": True,
+        "available": True,
+        "live_count": int(raw.get("live_count") or len(ports)),
+        "total_listeners": int(raw.get("total_listeners") or len(ports)),
+        "port_range": port_range,
+        "median_latency_ms": median_ms,
+        "unique_ip_count": unique_ip_count,
+        "subnet_24_count": subnet_24_count,
+        "updated_at": str(raw.get("updated_at") or ""),
+        "source": str(raw.get("source") or "mihomo-pool"),
+        "location": location,
+    }
+
+
+def _read_task_accounts_best_source(
+    factory_dir: Path,
+    task_id: str,
+    target_date: str,
+    *,
+    is_today: bool,
+    conn_path: Path,
+) -> dict[str, Any]:
+    """优先从 Mac 共享目录（AUTO_FACTORY_MAC_SHARE_DIR）读取脱敏账号台账，缺失时平滑回退本地目录。"""
+    resolved = Path(factory_dir).resolve()
+    mac_share = _resolve_mac_share_dir(resolved)
+    if mac_share is not None:
+        try:
+            if (mac_share / "projects").is_dir():
+                acct_m = read_sanitized_daily_accounts(mac_share, task_id, target_date, is_today=is_today)
+                if acct_m.get("available"):
+                    acct_m["data_origin"] = "mac_shared"
+                    return acct_m
+        except OSError:
+            pass
+    acct_local = read_sanitized_daily_accounts(resolved, task_id, target_date, is_today=is_today)
+    acct_local["data_origin"] = "local" if acct_local.get("available") else "none"
+    return acct_local
+
+
 def make_panel_server(
     host: str = "127.0.0.1",
     port: int = 8765,
@@ -1472,6 +1635,8 @@ def make_panel_server(
     *,
     coordinator_kwargs: Optional[dict[str, Any]] = None,
     lifecycle_kwargs: Optional[dict[str, Any]] = None,
+    gas_summary_fetcher: Optional[Callable[[Any], dict[str, Any]]] = None,
+    gas_estimator_kwargs: Optional[dict[str, Any]] = None,
 ) -> ThreadingHTTPServer:
     """构建 Windows 本地管理控制台 ThreadingHTTPServer（线程安全、可测试）。"""
     resolved_dir = Path(factory_dir).resolve()
@@ -1479,6 +1644,12 @@ def make_panel_server(
     conn_path = resolved_dir / "mac_connection.json"
     html_path = resolved_dir / "web" / "panel.html"
     op_lock = threading.Lock()
+    gas_lock = threading.Lock()
+    gas_fetch_lock = threading.Lock()
+    gas_cache: dict[str, Any] = {"ts": 0.0, "data": None}
+    gas_fetcher = gas_summary_fetcher or fetch_mac_gas_summary
+    gas_est_opts = dict(gas_estimator_kwargs or {})
+    gas_est_cache_path = resolved_dir / ".runtime" / "gas_estimate_cache.json"
     coordinator = DeployCoordinator(
         resolved_dir,
         conn_path,
@@ -1548,6 +1719,7 @@ def make_panel_server(
                     "port": c.port,
                     "root_dir": c.root_dir,
                     "monitor_url": f"http://{c.host}:8766",
+                    "mobile_hub_url": os.environ.get("AUTO_FACTORY_HUB_URL", "").strip() or f"http://{c.host}:8765",
                 }
             except Exception as exc:
                 return {"error": str(exc)}
@@ -1687,22 +1859,110 @@ def make_panel_server(
                     self._send_json(500, {"ok": False, "available": False, "error": str(exc)})
                 return
 
+            if path == "/api/proxy-pool":
+                self._send_json(200, _read_proxy_pool_status(resolved_dir))
+                return
+
+            if path == "/api/mac/gas-summary":
+                qs = parse_qs(parsed.query)
+                force_refresh = (qs.get("refresh") or ["0"])[0].strip().lower() in ("1", "true", "yes")
+                if not conn_path.is_file():
+                    self._send_json(
+                        200,
+                        {"ok": True, "available": False, "projects": {}, "totals": {}, "error": "尚未配置 mac_connection.json"},
+                    )
+                    return
+                with gas_fetch_lock:
+                    now_ts = time.monotonic()
+                    with gas_lock:
+                        cached = gas_cache.get("data")
+                        if not force_refresh and cached is not None and (now_ts - float(gas_cache.get("ts") or 0.0)) < 30.0:
+                            self._send_json(200, cached)
+                            return
+                    try:
+                        conn = load_mac_connection(conn_path)
+                        raw_payload = gas_fetcher(conn)
+                        payload = (
+                            enrich_gas_summary_with_estimates(
+                                raw_payload,
+                                cache_path=gas_est_cache_path,
+                                force_refresh=force_refresh,
+                                **gas_est_opts,
+                            )
+                            if isinstance(raw_payload, dict)
+                            else raw_payload
+                        )
+                        if isinstance(payload, dict) and payload.get("available"):
+                            with gas_lock:
+                                gas_cache["data"] = payload
+                                gas_cache["ts"] = time.monotonic()
+                        self._send_json(200, payload)
+                    except Exception as exc:
+                        self._send_json(200, {"ok": True, "available": False, "projects": {}, "totals": {}, "error": str(exc)})
+                return
+
+            if path.startswith("/api/tasks/") and path.endswith("/accounts"):
+                raw_id = path[len("/api/tasks/") : -len("/accounts")].strip("/")
+                if not raw_id or "/" in raw_id:
+                    self._send_json(404, {"ok": False, "error": f"未知路径: {path}"})
+                    return
+                tid = unquote(raw_id)
+                qs = parse_qs(parsed.query)
+                raw_date = (qs.get("date") or [""])[0].strip()
+                try:
+                    if not SAFE_TASK_ID_RE.fullmatch(tid):
+                        raise ValueError(f"非法项目 ID: {tid!r}")
+                    with op_lock:
+                        cfg = load_projects_config(yaml_path)
+                        if get_task(cfg, tid) is None:
+                            raise FileNotFoundError(f"未在 projects.yaml 中找到项目: {tid}")
+                    utc_today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+                    target_date = parse_strict_date(raw_date) if raw_date else utc_today
+                    is_today = target_date == utc_today
+                    acct = _read_task_accounts_best_source(
+                        resolved_dir,
+                        tid,
+                        target_date,
+                        is_today=is_today,
+                        conn_path=conn_path,
+                    )
+                    self._send_json(200, acct)
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                except FileNotFoundError as exc:
+                    self._send_json(404, {"ok": False, "error": str(exc)})
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
             if path == "/api/mac/logs/tail":
                 qs = parse_qs(parsed.query)
                 rel_path = (qs.get("path") or qs.get("file") or [""])[0]
                 raw_lines = (qs.get("lines") or ["120"])[0]
+                raw_offset = (qs.get("since_offset") or ["0"])[0]
                 level = (qs.get("level") or ["all"])[0]
                 query = (qs.get("q") or [""])[0]
                 try:
                     n_lines = int(raw_lines)
                 except ValueError:
                     n_lines = 120
+                try:
+                    since_offset = max(0, int(raw_offset))
+                except ValueError:
+                    since_offset = 0
                 if not conn_path.is_file():
                     self._send_json(400, {"ok": False, "error": "尚未配置 mac_connection.json"})
                     return
                 try:
                     conn = load_mac_connection(conn_path)
-                    data = fetch_mac_log_tail(conn, rel_path, lines=n_lines, level=level, query=query)
+                    data = fetch_mac_log_tail(
+                        conn,
+                        rel_path,
+                        lines=n_lines,
+                        level=level,
+                        query=query,
+                        since_offset=since_offset,
+                    )
                     self._send_json(200, data)
                 except ValueError as exc:
                     self._send_json(400, {"ok": False, "error": str(exc)})
@@ -1770,6 +2030,7 @@ def make_panel_server(
                         "utc_time": utc_time,
                         "timeout_minutes": body.get("timeout_minutes", 60),
                         "retry": body.get("retry", 1),
+                        "auto_retry_failed": body.get("auto_retry_failed", 1),
                         "enabled": body.get("enabled", True),
                         "archived": body.get("archived", False),
                     }
@@ -1846,11 +2107,20 @@ def make_panel_server(
                         only_projects = []
                     async_mode = bool(body.get("async") or body.get("async_mode"))
                     wait_seconds = int(body.get("wait_seconds", 30))
+                    require_idle = bool(body.get("require_idle", False))
                     if async_mode:
-                        started, payload = coordinator.start_async_deploy(only_projects, wait_seconds=wait_seconds)
+                        started, payload = coordinator.start_async_deploy(
+                            only_projects,
+                            wait_seconds=wait_seconds,
+                            require_idle=require_idle,
+                        )
                         self._send_json(202 if started else 409, payload)
                         return
-                    res_payload = coordinator.run_sync_deploy(only_projects, wait_seconds=wait_seconds)
+                    res_payload = coordinator.run_sync_deploy(
+                        only_projects,
+                        wait_seconds=wait_seconds,
+                        require_idle=require_idle,
+                    )
                     status_code = 200 if res_payload.get("ok") else (409 if res_payload.get("busy_running") else 500)
                     self._send_json(status_code, res_payload)
                 except ValueError as exc:

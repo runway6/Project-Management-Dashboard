@@ -13,7 +13,9 @@ import json
 import os
 import re
 import shlex
+import sqlite3
 import subprocess
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -226,14 +228,21 @@ def fetch_mac_log_tail(
     lines: int = 120,
     level: str = "all",
     query: str = "",
+    since_offset: int = 0,
     timeout: int = 15,
     runner: CommandRunner = default_text_runner,
 ) -> dict[str, Any]:
-    """安全读取 Mac `shared/logs/`（含 `projects/<id>/`）末尾指定行数并支持报错与关键字过滤。"""
+    """安全读取 Mac `shared/logs/`（含 `projects/<id>/`）末尾指定行数，支持增量字节流(`since_offset`)及报错/关键字过滤。"""
     rel_clean = validate_log_rel_path(log_path)
     line_limit = max(1, min(int(lines), 500))
-    level_clean = "errors" if str(level or "all").strip().lower() == "errors" else "all"
+    raw_lv = str(level or "all").strip().lower()
+    level_clean = raw_lv if raw_lv in ("all", "error", "errors", "warn", "warning", "auth") else "all"
     query_clean = str(query or "").strip()
+    try:
+        offset_clean = max(0, int(since_offset or 0))
+    except (TypeError, ValueError):
+        offset_clean = 0
+    inc_flag = "1" if (offset_clean > 0 and level_clean == "all" and not query_clean) else "0"
 
     py_script = "\n".join([
         "import json, sys",
@@ -241,6 +250,8 @@ def fetch_mac_log_tail(
         "root = Path(sys.argv[1]).expanduser()",
         "rel_path = sys.argv[2]",
         "limit = max(1, min(int(sys.argv[3]), 500))",
+        "offset_clean = max(0, int(sys.argv[4])) if len(sys.argv) > 4 else 0",
+        "inc_flag = int(sys.argv[5]) if len(sys.argv) > 5 else 0",
         "logs_dir = ((root / 'shared' / 'logs') if (root / 'current').exists() else (root / 'logs')).resolve()",
         "target = (logs_dir / rel_path).resolve()",
         "try:",
@@ -248,30 +259,63 @@ def fetch_mac_log_tail(
         "except ValueError:",
         "    raise SystemExit(2)",
         "if not target.is_file():",
-        "    print(json.dumps({'ok': True, 'file': Path(rel_path).name, 'rel_path': rel_path, 'exists': False, 'size_bytes': 0, 'lines': limit, 'content': ''}, ensure_ascii=False))",
+        "    print(json.dumps({'ok': True, 'file': Path(rel_path).name, 'rel_path': rel_path, 'exists': False, 'size_bytes': 0, 'next_offset': 0, 'unchanged': False, 'append': False, 'lines': limit, 'content': ''}, ensure_ascii=False))",
         "    raise SystemExit(0)",
         "size = target.stat().st_size",
+        "if inc_flag == 1:",
+        "    if size == offset_clean:",
+        "        print(json.dumps({'ok': True, 'file': Path(rel_path).name, 'rel_path': rel_path, 'exists': True, 'size_bytes': size, 'next_offset': size, 'unchanged': True, 'append': False, 'lines': limit, 'content': ''}, ensure_ascii=False))",
+        "        raise SystemExit(0)",
+        "    if offset_clean < size <= offset_clean + 262144:",
+        "        with open(target, 'rb') as f:",
+        "            f.seek(offset_clean)",
+        "            raw = f.read(size - offset_clean)",
+        "        text = raw.decode('utf-8', errors='replace')",
+        "        print(json.dumps({'ok': True, 'file': Path(rel_path).name, 'rel_path': rel_path, 'exists': True, 'size_bytes': size, 'next_offset': size, 'unchanged': False, 'append': True, 'lines': limit, 'content': text}, ensure_ascii=False))",
+        "        raise SystemExit(0)",
         "max_bytes = 512 * 1024",
         "with open(target, 'rb') as f:",
         "    if size > max_bytes:",
         "        f.seek(size - max_bytes)",
         "    raw = f.read()",
         "text = raw.decode('utf-8', errors='replace')",
-        "print(json.dumps({'ok': True, 'file': Path(rel_path).name, 'rel_path': rel_path, 'exists': True, 'size_bytes': size, 'lines': limit, 'content': text}, ensure_ascii=False))",
+        "print(json.dumps({'ok': True, 'file': Path(rel_path).name, 'rel_path': rel_path, 'exists': True, 'size_bytes': size, 'next_offset': size, 'unchanged': False, 'append': False, 'lines': limit, 'content': text}, ensure_ascii=False))",
     ])
     cmd = ssh_base_args(conn, batch_mode=True) + [
-        _remote_py_cmd(conn.root_dir, py_script, rel_clean, str(line_limit))
+        _remote_py_cmd(conn.root_dir, py_script, rel_clean, str(line_limit), str(offset_clean), inc_flag)
     ]
     res = runner(cmd, timeout=timeout)
     if res.returncode != 0:
         err = (res.stderr or res.stdout or f"exit={res.returncode}").strip()
         raise RuntimeError(f"读取 Mac 日志失败: {err[:300]}")
     payload = json.loads((res.stdout or "").strip() or "{}")
+    payload.setdefault("rel_path", rel_clean)
+    if payload.get("unchanged"):
+        payload["content"] = ""
+        payload["level"] = level_clean
+        payload["query"] = query_clean
+        payload.setdefault("next_offset", int(payload.get("size_bytes") or 0))
+        payload["append"] = False
+        return payload
+
     raw_content = str(payload.get("content") or "")
+    if payload.get("append"):
+        payload["append"] = True
+        payload["unchanged"] = False
+        payload["next_offset"] = int(
+            payload["next_offset"] if payload.get("next_offset") is not None else (payload.get("size_bytes") or 0)
+        )
+        payload["content"] = "\n".join(raw_content.splitlines()[-line_limit:])
+        payload["level"] = level_clean
+        payload["query"] = query_clean
+        return payload
+
     payload["content"] = filter_log_content(raw_content, level=level_clean, query=query_clean, limit=line_limit)
     payload["level"] = level_clean
     payload["query"] = query_clean
-    payload.setdefault("rel_path", rel_clean)
+    payload.setdefault("next_offset", int(payload.get("size_bytes") or 0))
+    payload.setdefault("unchanged", False)
+    payload.setdefault("append", False)
     return payload
 
 
@@ -645,6 +689,354 @@ def fetch_mac_code_fingerprints(
         return json.loads((res.stdout or "").strip() or "{}")
     except Exception as exc:
         return {"ok": False, "release_id": None, "files": None, "error": f"解析 Mac 代码指纹失败: {exc}"}
+
+
+def _classify_network_gas_type(network: str) -> str:
+    """按网络名区分主网真 Gas / 测试网 / 链下免 Gas，与 Mac 计费账本保持一致。"""
+    up = str(network or "").strip().upper()
+    if not up or up == "OFFCHAIN":
+        return "offchain"
+    for kw in ("TESTNET", "SEPOLIA", "HOLESKY", "AMOY", "FUJI", "DEVNET", "GOERLI", "MUMBAI"):
+        if kw in up:
+            return "testnet"
+    return "mainnet"
+
+
+def _fmt_decimal_trim(val: Decimal) -> str:
+    txt = format(val, "f")
+    if "." in txt:
+        txt = txt.rstrip("0").rstrip(".")
+    return txt or "0"
+
+
+def _to_dec(raw: Any) -> Decimal:
+    try:
+        d = Decimal(str(raw if raw is not None else "0").strip() or "0")
+        return d if d.is_finite() else Decimal("0")
+    except (InvalidOperation, ValueError):
+        return Decimal("0")
+
+
+def summarize_billing_gas_sqlite(db_path: Path) -> dict[str, Any]:
+    """只读聚合 Mac 权威计费 SQLite（hub.db）中各项目的累计花费 Gas（严格同口径、零写操作）。"""
+    empty_totals = {
+        "gas_by_asset": {},
+        "unpriced_gas_by_asset": {},
+        "testnet_gas_by_asset": {},
+        "gas_usd": 0.0,
+        "gas_cny": 0.0,
+        "unpriced_count": 0,
+    }
+    p = Path(db_path).expanduser()
+    if not p.is_file():
+        return {"ok": True, "available": False, "projects": {}, "totals": empty_totals}
+
+    conn = sqlite3.connect(str(p), timeout=5)
+    try:
+        conn.execute("PRAGMA query_only = ON")
+        conn.row_factory = sqlite3.Row
+        tables = {
+            r[0]
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('billing_projects','billing_entries')"
+            ).fetchall()
+        }
+        if not {"billing_projects", "billing_entries"}.issubset(tables):
+            return {"ok": True, "available": False, "projects": {}, "totals": empty_totals}
+
+        zero = Decimal("0")
+        pid_to_key: dict[int, str] = {}
+        proj_acc: dict[str, dict[str, Any]] = {}
+        for r in conn.execute(
+            "SELECT id, source_key, network, gas_symbol FROM billing_projects WHERE source_kind = 'af'"
+        ).fetchall():
+            sk = str(r["source_key"] or "").strip()
+            if not sk:
+                continue
+            pid_to_key[int(r["id"])] = sk
+            net = str(r["network"] or "").strip()
+            proj_acc[sk] = {
+                "network": net,
+                "gas_symbol": str(r["gas_symbol"] or "").strip(),
+                "gas_type": _classify_network_gas_type(net),
+                "gas_by_asset": {},
+                "unpriced_gas_by_asset": {},
+                "testnet_gas_by_asset": {},
+                "gas_usd": zero,
+                "gas_cny": zero,
+                "unpriced_count": 0,
+                "testnet_count": 0,
+                "entry_count": 0,
+            }
+
+        tot_gas_asset: dict[str, Decimal] = {}
+        tot_unp_asset: dict[str, Decimal] = {}
+        tot_test_asset: dict[str, Decimal] = {}
+        tot_usd = zero
+        tot_cny = zero
+        tot_unp_cnt = 0
+
+        for e in conn.execute(
+            "SELECT project_id, status, asset_key, amount_raw, amount_usd, amount_cny, is_reversed, reverses_id "
+            "FROM billing_entries WHERE kind = 'gas'"
+        ).fetchall():
+            sk = pid_to_key.get(int(e["project_id"]))
+            if not sk or sk not in proj_acc:
+                continue
+            st = proj_acc[sk]
+            st["entry_count"] += 1
+            status = str(e["status"] or "").strip().lower()
+            sym = str(e["asset_key"] or st["gas_symbol"] or "").strip().upper()
+            raw_qty = _to_dec(e["amount_raw"])
+            usd = _to_dec(e["amount_usd"])
+            cny = _to_dec(e["amount_cny"])
+            is_active_row = int(e["is_reversed"] or 0) == 0 and e["reverses_id"] is None
+
+            if status == "confirmed":
+                st["gas_usd"] += usd
+                st["gas_cny"] += cny
+                tot_usd += usd
+                tot_cny += cny
+                if sym:
+                    st["gas_by_asset"][sym] = st["gas_by_asset"].get(sym, zero) + raw_qty
+                    tot_gas_asset[sym] = tot_gas_asset.get(sym, zero) + raw_qty
+            elif status == "unpriced":
+                if sym:
+                    st["unpriced_gas_by_asset"][sym] = st["unpriced_gas_by_asset"].get(sym, zero) + raw_qty
+                    tot_unp_asset[sym] = tot_unp_asset.get(sym, zero) + raw_qty
+                if is_active_row:
+                    st["unpriced_count"] += 1
+                    tot_unp_cnt += 1
+            elif status == "testnet":
+                if sym:
+                    st["testnet_gas_by_asset"][sym] = st["testnet_gas_by_asset"].get(sym, zero) + raw_qty
+                    tot_test_asset[sym] = tot_test_asset.get(sym, zero) + raw_qty
+                if is_active_row:
+                    st["testnet_count"] += 1
+
+        def _fmt_map(m: dict[str, Decimal]) -> dict[str, str]:
+            return {k: _fmt_decimal_trim(v) for k, v in sorted(m.items()) if v > zero}
+
+        projects_out: dict[str, dict[str, Any]] = {}
+        for sk, st in proj_acc.items():
+            projects_out[sk] = {
+                "network": st["network"],
+                "gas_symbol": st["gas_symbol"],
+                "gas_type": st["gas_type"],
+                "gas_by_asset": _fmt_map(st["gas_by_asset"]),
+                "unpriced_gas_by_asset": _fmt_map(st["unpriced_gas_by_asset"]),
+                "testnet_gas_by_asset": _fmt_map(st["testnet_gas_by_asset"]),
+                "gas_usd": round(float(st["gas_usd"]), 4),
+                "gas_cny": round(float(st["gas_cny"]), 4),
+                "unpriced_count": st["unpriced_count"],
+                "testnet_count": st["testnet_count"],
+                "entry_count": st["entry_count"],
+            }
+
+        return {
+            "ok": True,
+            "available": True,
+            "projects": projects_out,
+            "totals": {
+                "gas_by_asset": _fmt_map(tot_gas_asset),
+                "unpriced_gas_by_asset": _fmt_map(tot_unp_asset),
+                "testnet_gas_by_asset": _fmt_map(tot_test_asset),
+                "gas_usd": round(float(tot_usd), 4),
+                "gas_cny": round(float(tot_cny), 4),
+                "unpriced_count": tot_unp_cnt,
+            },
+        }
+    finally:
+        conn.close()
+
+
+def fetch_mac_gas_summary(
+    conn: MacConnection,
+    *,
+    timeout: int = 15,
+    runner: CommandRunner = default_text_runner,
+) -> dict[str, Any]:
+    """经免密 SSH 只读拉取 Mac 唯一权威计费库（hub.db）累计 Gas，并顺手从 Mac SSD 极速统计历史签到次数与抽样 TxHash。"""
+    py_script = "\n".join([
+        "import csv, json, os, re, sqlite3, sys",
+        "from decimal import Decimal, InvalidOperation",
+        "from pathlib import Path",
+        "root = Path(sys.argv[1]).expanduser()",
+        "shared_proj = (root / 'shared' / 'projects') if (root / 'shared' / 'projects').is_dir() else (root / 'projects')",
+        "empty = {'gas_by_asset': {}, 'unpriced_gas_by_asset': {}, 'testnet_gas_by_asset': {}, 'gas_usd': 0.0, 'gas_cny': 0.0, 'unpriced_count': 0}",
+        "cands = []",
+        "env_p = os.environ.get('MAC_HUB_DB_PATH', '').strip()",
+        "if env_p: cands.append(Path(env_p).expanduser())",
+        "cands.extend([",
+        "    root / 'hub' / 'data' / 'hub.db',",
+        "    root / 'current' / 'hub' / 'data' / 'hub.db',",
+        "    root / 'shared' / 'hub' / 'hub.db',",
+        "    Path.home() / 'auto-factory' / 'hub' / 'data' / 'hub.db',",
+        "])",
+        "db = next((p for p in cands if p.is_file()), None)",
+        "if db is None:",
+        "    print(json.dumps({'ok': True, 'available': False, 'projects': {}, 'totals': empty}, ensure_ascii=False))",
+        "    raise SystemExit(0)",
+        "def ctype(net):",
+        "    u = str(net or '').strip().upper()",
+        "    if not u or u == 'OFFCHAIN': return 'offchain'",
+        "    for kw in ('TESTNET','SEPOLIA','HOLESKY','AMOY','FUJI','DEVNET','GOERLI','MUMBAI'):",
+        "        if kw in u: return 'testnet'",
+        "    return 'mainnet'",
+        "def dec(v):",
+        "    try:",
+        "        d = Decimal(str(v if v is not None else '0').strip() or '0')",
+        "        return d if d.is_finite() else Decimal('0')",
+        "    except (InvalidOperation, ValueError):",
+        "        return Decimal('0')",
+        "def fmt(d):",
+        "    t = format(d, 'f')",
+        "    return (t.rstrip('0').rstrip('.') if '.' in t else t) or '0'",
+        "c = sqlite3.connect(str(db), timeout=5)",
+        "c.execute('PRAGMA query_only = ON')",
+        "c.row_factory = sqlite3.Row",
+        "tabs = {r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table' AND name IN ('billing_projects','billing_entries','billing_quotes')\").fetchall()}",
+        "if not {'billing_projects', 'billing_entries'}.issubset(tabs):",
+        "    print(json.dumps({'ok': True, 'available': False, 'projects': {}, 'totals': empty}, ensure_ascii=False))",
+        "    raise SystemExit(0)",
+        "Z = Decimal('0')",
+        "p2k, acc = {}, {}",
+        "for r in c.execute(\"SELECT id, source_key, network, gas_symbol FROM billing_projects WHERE source_kind='af'\").fetchall():",
+        "    sk = str(r['source_key'] or '').strip()",
+        "    if not sk: continue",
+        "    p2k[int(r['id'])] = sk",
+        "    net = str(r['network'] or '').strip()",
+        "    acc[sk] = {'network': net, 'gas_symbol': str(r['gas_symbol'] or '').strip(), 'gas_type': ctype(net), 'gas_by_asset': {}, 'unpriced_gas_by_asset': {}, 'testnet_gas_by_asset': {}, 'gas_usd': Z, 'gas_cny': Z, 'unpriced_count': 0, 'testnet_count': 0, 'entry_count': 0}",
+        "tg, tu, tt = {}, {}, {}",
+        "tusd, tcny, tuc = Z, Z, 0",
+        "for e in c.execute(\"SELECT project_id, status, asset_key, amount_raw, amount_usd, amount_cny, is_reversed, reverses_id FROM billing_entries WHERE kind='gas'\").fetchall():",
+        "    sk = p2k.get(int(e['project_id']))",
+        "    if not sk or sk not in acc: continue",
+        "    st = acc[sk]",
+        "    st['entry_count'] += 1",
+        "    status = str(e['status'] or '').strip().lower()",
+        "    sym = str(e['asset_key'] or st['gas_symbol'] or '').strip().upper()",
+        "    q, u, cn = dec(e['amount_raw']), dec(e['amount_usd']), dec(e['amount_cny'])",
+        "    act = int(e['is_reversed'] or 0) == 0 and e['reverses_id'] is None",
+        "    if status == 'confirmed':",
+        "        st['gas_usd'] += u; st['gas_cny'] += cn; tusd += u; tcny += cn",
+        "        if sym: st['gas_by_asset'][sym] = st['gas_by_asset'].get(sym, Z) + q; tg[sym] = tg.get(sym, Z) + q",
+        "    elif status == 'unpriced':",
+        "        if sym: st['unpriced_gas_by_asset'][sym] = st['unpriced_gas_by_asset'].get(sym, Z) + q; tu[sym] = tu.get(sym, Z) + q",
+        "        if act: st['unpriced_count'] += 1; tuc += 1",
+        "    elif status == 'testnet':",
+        "        if sym: st['testnet_gas_by_asset'][sym] = st['testnet_gas_by_asset'].get(sym, Z) + q; tt[sym] = tt.get(sym, Z) + q",
+        "        if act: st['testnet_count'] += 1",
+        "quotes_usd = {}",
+        "if 'billing_quotes' in tabs:",
+        "    for qr in c.execute(\"SELECT base_asset, rate FROM billing_quotes WHERE quote_currency='USD' ORDER BY quoted_at DESC, id DESC\").fetchall():",
+        "        ba = str(qr['base_asset'] or '').strip().upper()",
+        "        if ba and ba not in quotes_usd:",
+        "            try:",
+        "                rv = float(qr['rate'])",
+        "                if rv > 0: quotes_usd[ba] = rv",
+        "            except Exception: pass",
+        "c.close()",
+        "TX_RE = re.compile(r'^0x[0-9a-fA-F]{64}$')",
+        "CN_OK = {'已完成', '完成', '已签到', '已处理', '成功', 'SUCCESS', 'DONE', 'OK', 'COMPLETED'}",
+        "TX_COL_SET = {'CHECKINTXHASH', 'TXHASH', 'TRANSACTIONHASH'}",
+        "SAFE_ID = re.compile(r'^[A-Za-z0-9._-]+$')",
+        "def pick5(lst):",
+        "    n = len(lst)",
+        "    if n <= 5: return list(lst)",
+        "    return [lst[int(i * (n - 1) / 4)] for i in range(5)]",
+        "def scan_proj_checkins(tid, need_samples):",
+        "    if not SAFE_ID.fullmatch(tid): return 0, 0, [], {}",
+        "    ddir = shared_proj / tid / 'data'",
+        "    if not ddir.is_dir(): return 0, 0, [], {}",
+        "    dfiles = sorted((ddir / 'daily').glob('daily_tasks_*.csv')) if (ddir / 'daily').is_dir() else []",
+        "    if not dfiles: dfiles = sorted(ddir.glob('daily_tasks_*.csv'))",
+        "    ok_cnt = 0",
+        "    all_samples = []",
+        "    seen_s = set()",
+        "    for df in dfiles:",
+        "        dd = df.stem.replace('daily_tasks_', '')",
+        "        try:",
+        "            with open(df, encoding='utf-8-sig', errors='replace', newline='') as fp:",
+        "                rd = csv.DictReader(fp)",
+        "                tx_cols = [col for col in (rd.fieldnames or []) if col.strip().upper() in TX_COL_SET] if need_samples else []",
+        "                for row in rd:",
+        "                    stv = str(row.get('状态') or row.get('Status') or '').strip()",
+        "                    up = stv.upper()",
+        "                    if stv in CN_OK or up in CN_OK or up in (f'DONE_{dd}', f'SUCCESS_{dd}'):",
+        "                        ok_cnt += 1",
+        "                    if tx_cols:",
+        "                        for tc in tx_cols:",
+        "                            hv = str(row.get(tc) or '').strip()",
+        "                            hl = hv.lower()",
+        "                            if TX_RE.fullmatch(hv) and hl not in seen_s:",
+        "                                seen_s.add(hl); all_samples.append(hv)",
+        "        except Exception: pass",
+        "    if need_samples and len(all_samples) < 5:",
+        "        acct = ddir / 'accounts.csv'",
+        "        if acct.is_file():",
+        "            try:",
+        "                with open(acct, encoding='utf-8-sig', errors='replace', newline='') as fp:",
+        "                    rd = csv.DictReader(fp)",
+        "                    tx_cols = [col for col in (rd.fieldnames or []) if col.strip().upper() in TX_COL_SET]",
+        "                    if tx_cols:",
+        "                        for row in rd:",
+        "                            for tc in tx_cols:",
+        "                                hv = str(row.get(tc) or '').strip()",
+        "                                hl = hv.lower()",
+        "                                if TX_RE.fullmatch(hv) and hl not in seen_s:",
+        "                                    seen_s.add(hl); all_samples.append(hv)",
+        "            except Exception: pass",
+        "    extra_parts = {}",
+        "    if need_samples:",
+        "        inv_dir = ddir / 'invites'",
+        "        if inv_dir.is_dir():",
+        "            col_map = (('invite_fund', {'FUNDTXHASH'}), ('invite_checkin', {'CHECKINTXHASH'}), ('invite_sweep', {'SWEEPTXHASH'}))",
+        "            part_lists = {k: [] for k, _ in col_map}",
+        "            part_seen = {k: set() for k, _ in col_map}",
+        "            for ivf in sorted(inv_dir.glob('*.csv')):",
+        "                try:",
+        "                    with open(ivf, encoding='utf-8-sig', errors='replace', newline='') as fp:",
+        "                        rd = csv.DictReader(fp)",
+        "                        flds = rd.fieldnames or []",
+        "                        matched = [(k, [c for c in flds if c.strip().upper() in cset]) for k, cset in col_map]",
+        "                        matched = [(k, cs) for k, cs in matched if cs]",
+        "                        if not matched: continue",
+        "                        for row in rd:",
+        "                            for k, cs in matched:",
+        "                                sset = part_seen[k]; slst = part_lists[k]",
+        "                                for c in cs:",
+        "                                    hv = str(row.get(c) or '').strip()",
+        "                                    hl = hv.lower()",
+        "                                    if TX_RE.fullmatch(hv) and hl not in sset:",
+        "                                        sset.add(hl); slst.append(hv)",
+        "                except Exception: pass",
+        "            for k, slst in part_lists.items():",
+        "                if slst:",
+        "                    extra_parts[k] = {'count': len(slst), 'sample_txs': pick5(slst)}",
+        "    return len(dfiles), ok_cnt, pick5(all_samples), extra_parts",
+        "fmap = lambda m: {k: fmt(v) for k, v in sorted(m.items()) if v > Z}",
+        "pout = {}",
+        "for sk, s in acc.items():",
+        "    days, ck_cnt, stxs, eparts = scan_proj_checkins(sk, s['gas_type'] == 'mainnet')",
+        "    pout[sk] = {'network': s['network'], 'gas_symbol': s['gas_symbol'], 'gas_type': s['gas_type'], 'gas_by_asset': fmap(s['gas_by_asset']), 'unpriced_gas_by_asset': fmap(s['unpriced_gas_by_asset']), 'testnet_gas_by_asset': fmap(s['testnet_gas_by_asset']), 'gas_usd': round(float(s['gas_usd']), 4), 'gas_cny': round(float(s['gas_cny']), 4), 'unpriced_count': s['unpriced_count'], 'testnet_count': s['testnet_count'], 'entry_count': s['entry_count'], 'checkin_days': days, 'checkin_count': ck_cnt, 'sample_txs': stxs, 'extra_tx_parts': eparts}",
+        "print(json.dumps({'ok': True, 'available': True, 'projects': pout, 'quotes_usd': quotes_usd, 'totals': {'gas_by_asset': fmap(tg), 'unpriced_gas_by_asset': fmap(tu), 'testnet_gas_by_asset': fmap(tt), 'gas_usd': round(float(tusd), 4), 'gas_cny': round(float(tcny), 4), 'unpriced_count': tuc}}, ensure_ascii=False))",
+    ])
+    cmd = ssh_base_args(conn, batch_mode=True) + [_remote_py_cmd(conn.root_dir, py_script)]
+    try:
+        res = runner(cmd, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {"ok": True, "available": False, "projects": {}, "error": f"读取 Mac 计费 Gas 超时 ({conn.host})"}
+    except Exception as exc:
+        return {"ok": True, "available": False, "projects": {}, "error": f"读取 Mac 计费 Gas 异常: {exc}"}
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or f"exit={res.returncode}").strip()
+        return {"ok": True, "available": False, "projects": {}, "error": err[:300]}
+    try:
+        return json.loads((res.stdout or "").strip() or "{}")
+    except Exception as exc:
+        return {"ok": True, "available": False, "projects": {}, "error": f"解析 Mac 计费 Gas 失败: {exc}"}
+
 
 
 

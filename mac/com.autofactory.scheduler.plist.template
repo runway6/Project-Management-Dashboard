@@ -24,6 +24,8 @@
     <true/>
     <key>KeepAlive</key>
     <true/>
+    <key>AbandonProcessGroup</key>
+    <true/>
     <key>StandardOutPath</key>
     <string>__ROOT_DIR__/shared/logs/mac_daemon.out.log</string>
     <key>StandardErrorPath</key>

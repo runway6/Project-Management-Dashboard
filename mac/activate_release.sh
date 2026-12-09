@@ -82,14 +82,9 @@ acquire_lock() {
     LOCK_ACQUIRED=1
 }
 
-wait_for_active_task_idle() {
-    local wait_secs="${1:-30}"
+list_live_tasks_inline() {
     local sched_dir="$ROOT_DIR/shared/scheduler"
-    local deadline=$(( $(date +%s) + wait_secs ))
-
-    while true; do
-        local live_info=""
-        live_info="$("$HOST_PY" - "$sched_dir" <<'PYEOF'
+    "$HOST_PY" - "$sched_dir" <<'PYEOF'
 import json, os, sys
 from pathlib import Path
 sched = Path(sys.argv[1])
@@ -119,7 +114,15 @@ for fp in cands:
 if live:
     print(", ".join(dict.fromkeys(live)))
 PYEOF
-)"
+}
+
+wait_for_active_task_idle() {
+    local wait_secs="${1:-30}"
+    local deadline=$(( $(date +%s) + wait_secs ))
+
+    while true; do
+        local live_info=""
+        live_info="$(list_live_tasks_inline)"
         if [ -z "$live_info" ]; then
             break
         fi
@@ -336,11 +339,16 @@ cmd_install() {
     local rid="${1:-}"
     shift || true
     local wait_secs=30
+    local require_idle=0
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --wait-seconds)
                 wait_secs="${2:-30}"
                 shift 2
+                ;;
+            --require-idle)
+                require_idle=1
+                shift
                 ;;
             *)
                 echo "❌ 未知参数: $1" >&2
@@ -360,7 +368,9 @@ cmd_install() {
     fi
 
     acquire_lock
-    wait_for_active_task_idle "$wait_secs"
+    if [ "$require_idle" = "1" ]; then
+        wait_for_active_task_idle "$wait_secs"
+    fi
 
     mkdir -p "$ROOT_DIR/releases" "$ROOT_DIR/shared/logs" "$ROOT_DIR/shared/scheduler"
     # 首次从平铺目录升级时，把旧日志迁移到 shared/logs/
@@ -435,13 +445,25 @@ PYEOF
     fi
     atomic_symlink "releases/$rid" "$ROOT_DIR/current"
 
-    if ! reload_launchd_service || ! run_health_check; then
-        echo "⚠️ 切换后健康检查失败！正在自动回滚到上一版本 ($old_target)..." >&2
-        if [ -n "$old_target" ]; then
-            atomic_symlink "$old_target" "$ROOT_DIR/current"
-            reload_launchd_service || true
+    local live_now=""
+    live_now="$(list_live_tasks_inline)"
+    if [ -z "$live_now" ]; then
+        if ! reload_launchd_service || ! run_health_check; then
+            echo "⚠️ 切换后健康检查失败！正在自动回滚到上一版本 ($old_target)..." >&2
+            if [ -n "$old_target" ]; then
+                atomic_symlink "$old_target" "$ROOT_DIR/current"
+                reload_launchd_service || true
+            fi
+            exit 1
         fi
-        exit 1
+    else
+        if ! run_health_check; then
+            echo "⚠️ 切换后健康检查失败！正在自动回滚到上一版本 ($old_target)..." >&2
+            if [ -n "$old_target" ]; then
+                atomic_symlink "$old_target" "$ROOT_DIR/current"
+            fi
+            exit 1
+        fi
     fi
 
     rm -rf "$inc_dir"
@@ -464,7 +486,11 @@ PYEOF
         launchctl kickstart -k "gui/${mon_uid}/com.autofactory.monitor" 2>/dev/null || true
     fi
     cleanup_old_releases 3
-    echo "✅ 原子激活成功: current -> releases/$rid"
+    if [ -n "$live_now" ]; then
+        echo "✅ 免停机热激活成功: current -> releases/$rid（运行中任务 [$live_now] 继续在旧版本安全执行，新启动任务立即使用新版）"
+    else
+        echo "✅ 原子激活成功: current -> releases/$rid"
+    fi
 }
 
 cmd_rollback() {
@@ -586,7 +612,7 @@ case "$SUBCMD" in
         cmd_status
         ;;
     *)
-        echo "用法: $0 {install <release_id> [--wait-seconds N]|status|rollback [--wait-seconds N]}" >&2
+        echo "用法: $0 {install <release_id> [--wait-seconds N] [--require-idle]|status|rollback [--wait-seconds N]}" >&2
         exit 2
         ;;
 esac
