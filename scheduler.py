@@ -47,8 +47,14 @@ else:
 if str(FACTORY_DIR) not in sys.path:
     sys.path.insert(0, str(FACTORY_DIR))
 
-from factory_lib.daily_metrics import count_launches_from_logs, summarize_project_csv  # noqa: E402
-from factory_lib.projects_config import load_projects_config, validate_projects_config  # noqa: E402
+from factory_lib.daily_metrics import (  # noqa: E402
+    AUTH_HINT_RE,
+    count_launches_from_logs,
+    read_sanitized_daily_accounts,
+    record_task_duration,
+    summarize_project_csv,
+)
+from factory_lib.projects_config import is_valid_hh_mm, load_projects_config, validate_projects_config  # noqa: E402
 from factory_lib.runtime_resolver import (  # noqa: E402
     MAX_CONCURRENT_TASKS,
     active_task,
@@ -57,6 +63,25 @@ from factory_lib.runtime_resolver import (  # noqa: E402
 )
 
 SUMMARY_RE = re.compile(r"\[AUTO_SUMMARY\]\s*(\{.*\})")
+
+
+def resolve_live_factory_dir() -> Path:
+    """在 Mac 不可变发布架构下动态定位最新激活的 `current/` 目录，使常驻守护进程免重启即可感知热发版。"""
+    if _SHARED_ENV:
+        cand = SHARED_DIR.parent / "current"
+        if (cand / "projects.yaml").is_file():
+            return cand
+    return FACTORY_DIR
+
+
+def resolve_live_release_id(live_dir: Path) -> str:
+    """读取当前 `current` 软链指向的真实 release_id。"""
+    try:
+        if live_dir.is_symlink():
+            return Path(os.readlink(live_dir)).name
+    except OSError:
+        pass
+    return os.environ.get("AUTO_FACTORY_RELEASE_ID", "local")
 
 
 def utc_now() -> datetime:
@@ -235,7 +260,7 @@ def _mark_task_running(cfg: dict[str, Any], state: dict[str, Any], task: Mapping
 
 
 def _finalize_task_run(cfg: dict[str, Any], state: dict[str, Any], tid: str, res: dict[str, Any]) -> None:
-    """将执行结果与当天累计启动次数、运行历史合并落盘并刷新看板。"""
+    """将执行结果与当天累计启动次数、运行历史合并落盘，独立记录耗时趋势并刷新看板。"""
     prev_run = state.get("runs", {}).get(tid)
     prev_dict = prev_run if isinstance(prev_run, dict) else {}
     launch_count = int(prev_dict.get("launch_count") or 1)
@@ -251,18 +276,156 @@ def _finalize_task_run(cfg: dict[str, Any], state: dict[str, Any], tid: str, res
     res["launch_history"] = history[-20:]
     state.setdefault("runs", {})[tid] = res
     save_daily_state(state)
+    elapsed_val = res.get("elapsed_sec")
+    if isinstance(elapsed_val, (int, float)) and float(elapsed_val) > 0:
+        record_task_duration(
+            SHARED_DIR,
+            tid,
+            float(elapsed_val),
+            str(res.get("status") or "UNKNOWN"),
+            utc_date=str(state.get("utc_date") or utc_today()),
+            utc_time_str=str(res.get("utc_time") or ""),
+        )
     generate_daily_markdown_report(cfg, state)
 
 
-def execute_task(task: dict[str, Any]) -> dict[str, Any]:
-    """执行单个自动化项目（按项目分目录实时日志、独立运行时解析、活跃任务锁与超时强杀），提取 [AUTO_SUMMARY]。"""
+def _task_supports_range_flag(entry_path: Path) -> bool:
+    """静态检查项目入口或 `.autofactory_actions.json` 是否支持 `--range` 参数。"""
+    actions_meta = entry_path.parent / ".autofactory_actions.json"
+    if actions_meta.is_file():
+        try:
+            meta = json.loads(actions_meta.read_text(encoding="utf-8"))
+            if isinstance(meta, dict) and "supports_range" in meta:
+                return bool(meta.get("supports_range"))
+        except Exception:
+            pass
+    if entry_path.is_file():
+        try:
+            return "--range" in entry_path.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            return False
+    return False
+
+
+def _replace_or_set_range_arg(cmd: list[str], failed_range: str) -> list[str]:
+    """将命令参数中的 `--range` 替换为失败序号压缩区间（如 `2,17-19`），缺失则追加。"""
+    out: list[str] = []
+    replaced = False
+    i = 0
+    while i < len(cmd):
+        tok = str(cmd[i])
+        if tok == "--range":
+            out.extend(["--range", failed_range])
+            replaced = True
+            i += 2 if (i + 1 < len(cmd)) else 1
+            continue
+        if tok.startswith("--range="):
+            out.extend(["--range", failed_range])
+            replaced = True
+            i += 1
+            continue
+        out.append(tok)
+        i += 1
+    if not replaced:
+        out.extend(["--range", failed_range])
+    return out
+
+
+def send_webhook_alert_once(
+    cfg: Mapping[str, Any],
+    state: dict[str, Any],
+    alert_key: str,
+    text: str,
+) -> bool:
+    """对同日同键值的异常（如逾期未启动、鉴权失效）最多推送 1 次 Webhook 告警，杜绝重复刷屏。"""
+    webhook = str(cfg.get("webhook_url") or "").strip()
+    if not webhook or not alert_key:
+        return False
+    sent_list = state.setdefault("alerts_sent", [])
+    if not isinstance(sent_list, list):
+        sent_list = []
+        state["alerts_sent"] = sent_list
+    if alert_key in sent_list:
+        return False
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.post(webhook, json={"msg_type": "text", "content": {"text": text}})
+            if resp.status_code >= 400:
+                return False
+        sent_list.append(alert_key)
+        if len(sent_list) > 200:
+            del sent_list[:-200]
+        save_daily_state(state)
+        return True
+    except Exception:
+        return False
+
+
+def find_overdue_tasks(
+    cfg: Mapping[str, Any],
+    state: Mapping[str, Any],
+    active_ids: set[str],
+    *,
+    now_dt: Optional[datetime] = None,
+    logs_dir: Path = LOGS_DIR,
+) -> list[dict[str, Any]]:
+    """检测已过排期 + 宽限期仍未启动的启用项目（满并发正常排队时不误报）。"""
+    if len(active_ids) >= MAX_CONCURRENT_TASKS:
+        return []
+    cur_dt = now_dt.astimezone(timezone.utc) if isinstance(now_dt, datetime) else utc_now()
+    day_str = cur_dt.strftime("%Y-%m-%d")
+    now_min = cur_dt.hour * 60 + cur_dt.minute
+    runs = state.get("runs", {}) if isinstance(state.get("runs"), Mapping) else {}
+
+    overdue: list[dict[str, Any]] = []
+    for t in cfg.get("tasks", []):
+        if not isinstance(t, Mapping):
+            continue
+        if not bool(t.get("enabled", True)) or bool(t.get("archived", False)):
+            continue
+        tid = str(t.get("id") or "").strip()
+        if not tid or tid in active_ids or tid in runs:
+            continue
+        utime = str(t.get("utc_time") or "").strip()
+        if not is_valid_hh_mm(utime):
+            continue
+        h_s, m_s = utime.split(":", 1)
+        sched_min = int(h_s) * 60 + int(m_s)
+        try:
+            grace = max(5, min(int(t.get("grace_minutes", 30) or 30), 720))
+        except (TypeError, ValueError):
+            grace = 30
+        if now_min < sched_min + grace:
+            continue
+        if count_launches_from_logs(logs_dir, tid, day_str) > 0:
+            continue
+        overdue.append({
+            "id": tid,
+            "name": str(t.get("name") or tid),
+            "utc_time": utime,
+            "overdue_minutes": now_min - sched_min,
+        })
+    return overdue
+
+
+def execute_task(
+    task: dict[str, Any],
+    *,
+    is_manual_override: bool = False,
+    retry_failed_delay_sec: float = 15.0,
+    max_auto_retry_accounts: int = 20,
+    factory_dir: Optional[Path] = None,
+) -> dict[str, Any]:
+    """执行单个自动化项目（按项目分目录实时日志、独立运行时解析、活跃任务锁、超时强杀与失败单号自动收尾补跑）。"""
+    base_factory = Path(factory_dir).resolve() if factory_dir is not None else FACTORY_DIR
     task_id = task["id"]
     task_name = task.get("name", task_id)
     entry_rel = task.get("entry", f"projects/{task_id}/main.py")
-    entry_path = (FACTORY_DIR / entry_rel).resolve()
+    entry_path = (base_factory / entry_rel).resolve()
     proj_dir = entry_path.parent
     timeout_sec = max(60, int(task.get("timeout_minutes", 60)) * 60)
     max_retries = max(0, int(task.get("retry", 1)))
+    auto_retry_rounds = max(0, min(5, int(task.get("auto_retry_failed", 1) or 0)))
     release_id = os.environ.get("AUTO_FACTORY_RELEASE_ID", "local")
     task_log_dir = LOGS_DIR / "projects" / task_id
     task_log_dir.mkdir(parents=True, exist_ok=True)
@@ -278,28 +441,34 @@ def execute_task(task: dict[str, Any]) -> dict[str, Any]:
             "log_file": str(task_log_path),
         }
 
-    cmd = resolve_task_command(FACTORY_DIR, task)
+    cmd = resolve_task_command(base_factory, task)
+    overall_t0 = time.time()
+    res: dict[str, Any] = {"id": task_id, "name": task_name, "status": "FAILED", "log_file": str(task_log_path)}
+    last_out_text = ""
+
+    def _build_subproc_env() -> dict[str, str]:
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUNBUFFERED"] = "1"
+        env["AUTO_RUN"] = "1"
+        if os.name != "nt":
+            extra_path = "/opt/homebrew/bin:/Library/Frameworks/Python.framework/Versions/3.13/bin:/usr/local/bin"
+            old_path = env.get("PATH", "")
+            env["PATH"] = f"{extra_path}:{old_path}" if old_path else extra_path
+        cur_ssl = str(env.get("SSL_CERT_FILE", "")).strip()
+        if not cur_ssl or not Path(cur_ssl).is_file():
+            cert_path = _resolve_ssl_cert_file(str(cmd[0]) if cmd else "")
+            if cert_path:
+                env["SSL_CERT_FILE"] = cert_path
+                env.setdefault("REQUESTS_CA_BUNDLE", cert_path)
+        return env
 
     with active_task(SHARED_DIR, release_id, task_id):
         for attempt in range(1, max_retries + 2):
             print(f"\n🚀 [{utc_now().strftime('%Y-%m-%d %H:%M:%S UTC')}] 启动项目: {task_name} (第 {attempt} 次尝试)", flush=True)
             t0 = time.time()
             try:
-                env = os.environ.copy()
-                env["PYTHONIOENCODING"] = "utf-8"
-                env["PYTHONUNBUFFERED"] = "1"
-                env["AUTO_RUN"] = "1"
-                if os.name != "nt":
-                    extra_path = "/opt/homebrew/bin:/Library/Frameworks/Python.framework/Versions/3.13/bin:/usr/local/bin"
-                    old_path = env.get("PATH", "")
-                    env["PATH"] = f"{extra_path}:{old_path}" if old_path else extra_path
-                cur_ssl = str(env.get("SSL_CERT_FILE", "")).strip()
-                if not cur_ssl or not Path(cur_ssl).is_file():
-                    cert_path = _resolve_ssl_cert_file(str(cmd[0]) if cmd else "")
-                    if cert_path:
-                        env["SSL_CERT_FILE"] = cert_path
-                        env.setdefault("REQUESTS_CA_BUNDLE", cert_path)
-
+                env = _build_subproc_env()
                 task_log_path.parent.mkdir(parents=True, exist_ok=True)
                 with open(task_log_path, "a+b") as log_fp:
                     log_fp.seek(0, os.SEEK_END)
@@ -331,6 +500,7 @@ def execute_task(task: dict[str, Any]) -> dict[str, Any]:
                             "id": task_id,
                             "name": task_name,
                             "status": "TIMEOUT",
+                            "elapsed_sec": round(time.time() - overall_t0, 2),
                             "utc_time": utc_now().strftime("%H:%M:%S UTC"),
                             "error": f"超时强杀 (>{task.get('timeout_minutes', 60)} 分钟)",
                             "log_file": str(task_log_path),
@@ -346,6 +516,7 @@ def execute_task(task: dict[str, Any]) -> dict[str, Any]:
                         out_text = log_fp.read(end_offset - read_from).decode("utf-8", errors="replace")
                     else:
                         out_text = ""
+                    last_out_text = out_text
 
                 elapsed = round(time.time() - t0, 2)
                 summary_data = None
@@ -369,14 +540,14 @@ def execute_task(task: dict[str, Any]) -> dict[str, Any]:
                         "log_file": str(task_log_path),
                     }
                     print(f"✅ [{task_name}] 运行完成 (耗时 {elapsed}s): {summary_data or 'OK'}", flush=True)
-                    return res
+                    break
                 else:
                     err_tail = "\n".join(out_text.strip().splitlines()[-5:])
                     print(f"⚠️ [{task_name}] 退出码 {proc.returncode}: {err_tail}", flush=True)
                     if attempt <= max_retries:
                         time.sleep(5.0)
                         continue
-                    return {
+                    res = {
                         "id": task_id,
                         "name": task_name,
                         "status": "FAILED",
@@ -386,6 +557,7 @@ def execute_task(task: dict[str, Any]) -> dict[str, Any]:
                         "error": err_tail[:300],
                         "log_file": str(task_log_path),
                     }
+                    break
             except Exception as e:
                 print(f"❌ [{task_name}] 启动异常: {e}", flush=True)
                 return {
@@ -396,7 +568,94 @@ def execute_task(task: dict[str, Any]) -> dict[str, Any]:
                     "error": str(e)[:200],
                     "log_file": str(task_log_path),
                 }
-    return {"id": task_id, "name": task_name, "status": "FAILED", "log_file": str(task_log_path)}
+
+        # 主轮结束后：检查是否存在鉴权失效或少量偶发失败单号可自动收尾补跑
+        data_root = SHARED_DIR.parent if SHARED_DIR.name == "shared" else base_factory
+        try:
+            acct_snap = read_sanitized_daily_accounts(data_root, task_id, utc_today(), is_today=True)
+        except Exception:
+            acct_snap = {"available": False, "source": "none", "failed_indices": [], "failed_range": "", "summary": {"total": 0, "failed": 0}}
+
+        failed_indices = list(acct_snap.get("failed_indices") or [])
+        had_failure = (res.get("status") != "SUCCESS") or (len(failed_indices) > 0)
+        if had_failure and AUTH_HINT_RE.search(last_out_text):
+            res["auth_expired"] = True
+        elif (
+            not is_manual_override
+            and auto_retry_rounds > 0
+            and acct_snap.get("source") == "daily_csv"
+            and 0 < len(failed_indices) <= max_auto_retry_accounts
+            and acct_snap.get("failed_range")
+            and _task_supports_range_flag(entry_path)
+        ):
+            for r_idx in range(1, auto_retry_rounds + 1):
+                cur_failed = list(acct_snap.get("failed_indices") or [])
+                cur_range = str(acct_snap.get("failed_range") or "").strip()
+                if not cur_range or not (0 < len(cur_failed) <= max_auto_retry_accounts):
+                    break
+                if retry_failed_delay_sec > 0:
+                    time.sleep(float(retry_failed_delay_sec))
+                retry_cmd = _replace_or_set_range_arg(cmd, cur_range)
+                print(
+                    f"🔁 [{utc_now().strftime('%Y-%m-%d %H:%M:%S UTC')}] `{task_id}` 自动收尾补跑 "
+                    f"(第 {r_idx}/{auto_retry_rounds} 轮 | 失败单号 {len(cur_failed)} 个: --range {cur_range})",
+                    flush=True,
+                )
+                try:
+                    env = _build_subproc_env()
+                    with open(task_log_path, "a+b") as log_fp:
+                        log_fp.seek(0, os.SEEK_END)
+                        r_start = log_fp.tell()
+                        r_header = (
+                            f"\n===== [{utc_now().strftime('%Y-%m-%d %H:%M:%S UTC')}] "
+                            f"自动收尾补跑 {task_id} (第 {r_idx}/{auto_retry_rounds} 轮 | 失败单号 {len(cur_failed)} 个: --range {cur_range}) =====\n"
+                        )
+                        log_fp.write(r_header.encode("utf-8", errors="replace"))
+                        log_fp.flush()
+                        r_proc = subprocess.Popen(
+                            retry_cmd,
+                            cwd=str(proj_dir),
+                            env=env,
+                            stdout=log_fp,
+                            stderr=subprocess.STDOUT,
+                        )
+                        try:
+                            r_proc.wait(timeout=timeout_sec)
+                        except subprocess.TimeoutExpired:
+                            r_proc.kill()
+                            r_proc.wait()
+                            log_fp.write(b"\n[TIMEOUT] \xe8\x87\xaa\xe5\x8a\xa8\xe6\x94\xb6\xe5\xb0\xbe\xe8\xa1\xa5\xe8\xb7\x91\xe8\xb6\x85\xe6\x97\xb6\xef\xbc\x8c\xe5\xb7\xb2\xe4\xb8\xad\xe6\xad\xa2\xe8\xa1\xa5\xe8\xb7\x91\xe3\x80\x82\n")
+                            log_fp.flush()
+                            break
+                        log_fp.flush()
+                        log_fp.seek(0, os.SEEK_END)
+                        r_end = log_fp.tell()
+                        if r_end > r_start:
+                            r_from = max(r_start, r_end - 256 * 1024)
+                            log_fp.seek(r_from)
+                            r_out = log_fp.read(r_end - r_from).decode("utf-8", errors="replace")
+                            if AUTH_HINT_RE.search(r_out):
+                                res["auth_expired"] = True
+                                break
+                except Exception:
+                    break
+
+                res["auto_retried_rounds"] = r_idx
+                res["auto_retried_range"] = cur_range
+                res["elapsed_sec"] = round(time.time() - overall_t0, 2)
+                res["utc_time"] = utc_now().strftime("%H:%M:%S UTC")
+                try:
+                    acct_snap = read_sanitized_daily_accounts(data_root, task_id, utc_today(), is_today=True)
+                except Exception:
+                    break
+                rem_failed = list(acct_snap.get("failed_indices") or [])
+                if acct_snap.get("source") == "daily_csv" and len(rem_failed) == 0 and int(acct_snap["summary"].get("total") or 0) > 0:
+                    res["status"] = "SUCCESS"
+                    res.pop("error", None)
+                    print(f"✅ [{task_name}] 自动收尾补跑已将失败单号全部修复！", flush=True)
+                    break
+
+    return res
 
 
 def generate_daily_markdown_report(cfg: dict[str, Any], state: dict[str, Any]) -> Path:
@@ -544,10 +803,18 @@ def main() -> None:
         if override_args:
             run_task["args"] = override_args
         _mark_task_running(cfg, state, run_task, trigger="manual")
-        res = execute_task(run_task)
+        res = execute_task(run_task, is_manual_override=bool(override_args))
         # 多任务并发时重新读取最新 state 再合并写回，防止互相覆盖其他项目的当日状态
         latest_state = load_daily_state()
         _finalize_task_run(cfg, latest_state, target_id, res)
+        if res.get("auth_expired"):
+            send_webhook_alert_once(
+                cfg,
+                latest_state,
+                f"auth:{target_id}",
+                f"🔑 [Auto-Factory 鉴权失效告警] 项目 `{target_id}` ({run_task.get('name', target_id)}) "
+                "检测到登录凭证/Cookie/Token 过期，已自动跳过无效重跑，请及时更新凭证。",
+            )
         return
 
     if args.run_all:
@@ -557,15 +824,23 @@ def main() -> None:
                 res = execute_task(t)
                 latest_state = load_daily_state()
                 _finalize_task_run(cfg, latest_state, t["id"], res)
+                if res.get("auth_expired"):
+                    send_webhook_alert_once(
+                        cfg,
+                        latest_state,
+                        f"auth:{t['id']}",
+                        f"🔑 [Auto-Factory 鉴权失效告警] 项目 `{t['id']}` ({t.get('name', t['id'])}) "
+                        "检测到登录凭证/Cookie/Token 过期，已自动跳过无效重跑，请及时更新凭证。",
+                    )
                 state = latest_state
         report = generate_daily_markdown_report(cfg, state)
         print(f"\n📊 全部启用项目已执行完毕！今日看板: {report}")
         return
 
-    # 24 小时常驻守护循环 (Mac 端运行，支持最多 MAX_CONCURRENT_TASKS=5 个不同项目并发运行)
+    # 24 小时常驻守护循环 (Mac 端运行，支持最多 MAX_CONCURRENT_TASKS=5 个不同项目并发运行，自动跟随最新 current 软链)
     print("=" * 68, flush=True)
     print(f" 🤖 Auto-Factory 24h UTC 守护调度器已启动 | 当前 UTC: {utc_now().strftime('%Y-%m-%d %H:%M:%S')}", flush=True)
-    print(f" 📌 配置文件: {PROJECTS_YAML} (支持热加载已部署版本 | 最大并发: {MAX_CONCURRENT_TASKS})", flush=True)
+    print(f" 📌 配置文件: {PROJECTS_YAML} (支持免停机热激活 current 软链跟随 | 最大并发: {MAX_CONCURRENT_TASKS})", flush=True)
     print(f" 📌 已加载任务数: {len(cfg.get('tasks', []))} 个 (启用: {sum(1 for t in cfg.get('tasks', []) if t.get('enabled', True) and not t.get('archived', False))} 个)", flush=True)
     print("=" * 68, flush=True)
 
@@ -576,9 +851,24 @@ def main() -> None:
             for finished_tid in [tid for tid, p in bg_procs.items() if p.poll() is not None]:
                 bg_procs.pop(finished_tid, None)
 
-            cfg = load_scheduler_config(PROJECTS_YAML)
+            live_dir = resolve_live_factory_dir()
+            live_yaml = live_dir / "projects.yaml"
+            cfg = load_scheduler_config(live_yaml if live_yaml.is_file() else PROJECTS_YAML, factory_dir=live_dir)
             state = load_daily_state()
             now_hm = utc_hm()
+
+            cur_active_list = list_active_task_locks(SHARED_DIR)
+            cur_active_ids = {str(x.get("task_id", "")).strip() for x in cur_active_list} | set(bg_procs.keys())
+
+            # 检测是否出现逾期超宽限期仍未启动的漏跑项目（如主机曾休眠、锁异常等），每日每项仅告警 1 次
+            for ov_item in find_overdue_tasks(cfg, state, cur_active_ids):
+                send_webhook_alert_once(
+                    cfg,
+                    state,
+                    f"overdue:{ov_item['id']}",
+                    f"⚠️ [Auto-Factory 逾期未启动提醒] 项目 `{ov_item['id']}` ({ov_item['name']}) "
+                    f"原定 {ov_item['utc_time']} UTC 执行，已逾期 {ov_item['overdue_minutes']} 分钟尚未启动，正在尝试补拉或请检查主机状态。",
+                )
 
             for t in cfg.get("tasks", []):
                 tid = str(t.get("id", "")).strip()
@@ -590,20 +880,26 @@ def main() -> None:
                     continue
                 if len(active_ids) >= MAX_CONCURRENT_TASKS:
                     continue
-                # 以独立子进程异步执行，让多个到期项目可以并发运行（上限 5 个）
+                # 以独立子进程从最新激活的 current 版本拉起，实现免停机热发版后新任务立即跑新版代码
+                live_sched = live_dir / "scheduler.py"
+                sched_script = str(live_sched) if live_sched.is_file() else str(Path(__file__).resolve())
+                live_venv_py = live_dir / ".scheduler-venv" / "bin" / "python"
+                py_exec = str(live_venv_py) if (os.name != "nt" and live_venv_py.is_file()) else sys.executable
+
                 env = os.environ.copy()
                 env["AUTO_FACTORY_SHARED_DIR"] = str(SHARED_DIR)
+                env["AUTO_FACTORY_RELEASE_ID"] = resolve_live_release_id(live_dir)
                 env["PYTHONUNBUFFERED"] = "1"
                 env["PYTHONIOENCODING"] = "utf-8"
                 proc = subprocess.Popen(
-                    [sys.executable, str(Path(__file__).resolve()), "--run-now", tid],
-                    cwd=str(FACTORY_DIR),
+                    [py_exec, sched_script, "--run-now", tid],
+                    cwd=str(live_dir),
                     env=env,
                 )
                 bg_procs[tid] = proc
                 print(
                     f"🚀 [{utc_now().strftime('%Y-%m-%d %H:%M:%S UTC')}] 定时并发拉起 `{tid}` "
-                    f"(PID {proc.pid}，当前并发 {len(active_ids) + 1}/{MAX_CONCURRENT_TASKS})",
+                    f"(PID {proc.pid}，版本 {env['AUTO_FACTORY_RELEASE_ID']}，当前并发 {len(active_ids) + 1}/{MAX_CONCURRENT_TASKS})",
                     flush=True,
                 )
 

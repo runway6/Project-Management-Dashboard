@@ -83,6 +83,7 @@ def deploy(
     wait_seconds: int = 30,
     factory_dir: Path = FACTORY_DIR,
     on_stage: Optional[Callable[[int, int, str], None]] = None,
+    require_idle: bool = False,
 ) -> DeployResult:
     """
     分步编排原子部署：
@@ -142,7 +143,8 @@ def deploy(
 
     # 3. 远端验证与原子激活
     _report(3, 3, f"正在 Mac 端校验清单并原子切换版本 ({rid})...")
-    act_cmd = base + [f"{root}/bin/activate_release.sh install {rid} --wait-seconds {int(wait_seconds)}"]
+    idle_flag = " --require-idle" if require_idle else ""
+    act_cmd = base + [f"{root}/bin/activate_release.sh install {rid} --wait-seconds {int(wait_seconds)}{idle_flag}"]
     act_res = runner(act_cmd)
     out_msg = _decode_out(act_res)
     if act_res.returncode != 0:
@@ -245,6 +247,12 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--sync-secrets", action="store_true", help="显式按 allowlist 同步授权配置文件")
         p.add_argument("--wait-seconds", type=int, default=30, help="若 Mac 存在运行中任务，最多等待多少秒")
         p.add_argument(
+            "--require-idle",
+            action="store_true",
+            default=False,
+            help="要求 Mac 完全空闲才切换版本（默认关闭，支持免停机热激活）",
+        )
+        p.add_argument(
             "--only",
             action="append",
             default=[],
@@ -342,7 +350,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f" 📌 发布 ID  : {built.release_id} ({file_count} 文件, {arch_kb} KB)")
         print(f" 📌 同步范围 : {scope_label}")
 
-        res = deploy(conn, built, wait_seconds=args.wait_seconds, factory_dir=factory_dir)
+        res = deploy(
+            conn,
+            built,
+            wait_seconds=args.wait_seconds,
+            factory_dir=factory_dir,
+            require_idle=bool(getattr(args, "require_idle", False)),
+        )
         if res.ok:
             print(f"\n{res.message}")
             print("👉 可运行 `一键看Mac状态.bat` 或 `python mac_deploy.py status` 查看实时状态。")

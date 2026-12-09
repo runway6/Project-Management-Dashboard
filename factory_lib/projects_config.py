@@ -71,6 +71,17 @@ def normalize_task(raw_task: Mapping[str, Any]) -> dict[str, Any]:
 
     raw_timeout = raw_task.get("timeout_minutes", 60)
     raw_retry = raw_task.get("retry", 1)
+    raw_auto_retry_failed = raw_task.get("auto_retry_failed", 1)
+    raw_grace_minutes = raw_task.get("grace_minutes", 30)
+
+    def _norm_int(val: Any) -> Any:
+        if isinstance(val, bool):
+            return val
+        if isinstance(val, int):
+            return val
+        if str(val).strip().lstrip("-").isdigit():
+            return int(str(val).strip())
+        return val
 
     return {
         "id": tid,
@@ -81,8 +92,10 @@ def normalize_task(raw_task: Mapping[str, Any]) -> dict[str, Any]:
         "entry": entry,
         "args": args,
         "utc_time": str(raw_task.get("utc_time", "02:00")).strip(),
-        "timeout_minutes": int(raw_timeout) if isinstance(raw_timeout, int) or str(raw_timeout).lstrip("-").isdigit() else raw_timeout,
-        "retry": int(raw_retry) if isinstance(raw_retry, int) or str(raw_retry).lstrip("-").isdigit() else raw_retry,
+        "timeout_minutes": _norm_int(raw_timeout),
+        "retry": _norm_int(raw_retry),
+        "auto_retry_failed": _norm_int(raw_auto_retry_failed),
+        "grace_minutes": _norm_int(raw_grace_minutes),
     }
 
 
@@ -134,7 +147,7 @@ def _fallback_parse_yaml(text: str) -> dict[str, Any]:
             v = v.strip().strip('"').strip("'")
             if k in ("enabled", "archived"):
                 current_task[k] = v.lower() in ("true", "1", "yes")
-            elif k in ("timeout_minutes", "retry"):
+            elif k in ("timeout_minutes", "retry", "auto_retry_failed", "grace_minutes"):
                 current_task[k] = int(v) if v.lstrip("-").isdigit() else v
             else:
                 current_task[k] = v
@@ -249,6 +262,14 @@ def validate_projects_config(data: Mapping[str, Any], factory_dir: Path) -> list
         if isinstance(retry, bool) or not isinstance(retry, int) or retry < 0:
             errors.append(f"任务 '{tid or idx}' 的 retry 必须为非负整数，当前为: {retry!r}")
 
+        auto_rf = raw.get("auto_retry_failed", 1)
+        if isinstance(auto_rf, bool) or not isinstance(auto_rf, int) or auto_rf < 0 or auto_rf > 5:
+            errors.append(f"任务 '{tid or idx}' 的 auto_retry_failed 必须为 0~5 的整数，当前为: {auto_rf!r}")
+
+        grace_m = raw.get("grace_minutes", 30)
+        if isinstance(grace_m, bool) or not isinstance(grace_m, int) or grace_m < 5 or grace_m > 720:
+            errors.append(f"任务 '{tid or idx}' 的 grace_minutes 必须为 5~720 的整数，当前为: {grace_m!r}")
+
         entry = str(raw.get("entry", "")).strip()
         if not _is_entry_inside_projects(entry, Path(factory_dir)):
             errors.append(f"任务 '{tid or idx}' 的入口路径 '{entry}' 非法，必须位于 projects/ 子目录内")
@@ -285,7 +306,7 @@ def _render_projects_yaml(cfg: Mapping[str, Any]) -> str:
         lines.append("tasks:")
         for raw_t in tasks:
             t = normalize_task(raw_t)
-            lines.extend([
+            item_lines = [
                 f"  - id: {_yaml_quote(t['id'])}",
                 f"    name: {_yaml_quote(t['name'])}",
                 f"    enabled: {'true' if t['enabled'] else 'false'}",
@@ -296,8 +317,13 @@ def _render_projects_yaml(cfg: Mapping[str, Any]) -> str:
                 f"    utc_time: {_yaml_quote(t['utc_time'])}",
                 f"    timeout_minutes: {int(t['timeout_minutes'])}",
                 f"    retry: {int(t['retry'])}",
-                "",
-            ])
+            ]
+            if int(t.get("auto_retry_failed", 1)) != 1:
+                item_lines.append(f"    auto_retry_failed: {int(t['auto_retry_failed'])}")
+            if int(t.get("grace_minutes", 30)) != 30:
+                item_lines.append(f"    grace_minutes: {int(t['grace_minutes'])}")
+            item_lines.append("")
+            lines.extend(item_lines)
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -390,6 +416,8 @@ def update_task(data: dict[str, Any], task_id: str, updates: Mapping[str, Any]) 
         "utc_time",
         "timeout_minutes",
         "retry",
+        "auto_retry_failed",
+        "grace_minutes",
         "enabled",
         "archived",
     }

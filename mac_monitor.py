@@ -227,15 +227,12 @@ def collect_local_overview(root_dir: Path, report_date: Optional[str] = None) ->
     releases = sorted(p.name for p in rel_dir.iterdir() if p.is_dir()) if rel_dir.is_dir() else []
 
     shared = _shared_dir(root_dir)
-    sched_dirs = [shared / "scheduler"]
-    if (root_dir / "logs" / "scheduler").is_dir() and (root_dir / "logs" / "scheduler") not in sched_dirs:
-        sched_dirs.append(root_dir / "logs" / "scheduler")
+    sched_dir = shared / "scheduler"
     cands: list[Path] = []
-    for sched_dir in sched_dirs:
-        if (sched_dir / "active_tasks").is_dir():
-            cands.extend(sorted((sched_dir / "active_tasks").glob("*.json")))
-        if (sched_dir / "active_task.json").is_file():
-            cands.append(sched_dir / "active_task.json")
+    if (sched_dir / "active_tasks").is_dir():
+        cands.extend(sorted((sched_dir / "active_tasks").glob("*.json")))
+    if (sched_dir / "active_task.json").is_file():
+        cands.append(sched_dir / "active_task.json")
     active_map: dict[str, dict[str, Any]] = {}
     for fp in cands:
         try:
@@ -329,10 +326,20 @@ def read_local_log_tail(
     lines: int = 120,
     level: str = "all",
     query: str = "",
+    since_offset: int = 0,
 ) -> dict[str, Any]:
-    """严格只读取 shared/logs 及其 projects/<id>/ 子目录内的合法 .log/.md 文件并支持报错/关键字过滤。"""
+    """严格只读取 shared/logs 及其 projects/<id>/ 子目录内的合法 .log/.md 文件，支持增量字节流与报错/关键字过滤。"""
     rel_clean = validate_log_rel_path(log_path)
     limit = max(1, min(int(lines), 500))
+    raw_lv = str(level or "all").strip().lower()
+    level_clean = raw_lv if raw_lv in ("all", "error", "errors", "warn", "warning", "auth") else "all"
+    query_clean = str(query or "").strip()
+    try:
+        offset_clean = max(0, int(since_offset or 0))
+    except (TypeError, ValueError):
+        offset_clean = 0
+    use_incremental = offset_clean > 0 and level_clean == "all" and not query_clean
+
     logs_dir = _logs_dir(Path(root_dir).expanduser().resolve()).resolve()
     target = (logs_dir / rel_clean).resolve()
     try:
@@ -347,29 +354,72 @@ def read_local_log_tail(
             "rel_path": rel_clean,
             "exists": False,
             "size_bytes": 0,
+            "next_offset": 0,
+            "unchanged": False,
+            "append": False,
             "lines": limit,
-            "level": level,
-            "query": query,
+            "level": level_clean,
+            "query": query_clean,
             "content": "",
         }
 
     size = target.stat().st_size
+    if use_incremental:
+        if size == offset_clean:
+            return {
+                "ok": True,
+                "file": Path(rel_clean).name,
+                "rel_path": rel_clean,
+                "exists": True,
+                "size_bytes": size,
+                "next_offset": size,
+                "unchanged": True,
+                "append": False,
+                "lines": limit,
+                "level": level_clean,
+                "query": query_clean,
+                "content": "",
+            }
+        if offset_clean < size <= offset_clean + 262144:
+            with open(target, "rb") as f:
+                f.seek(offset_clean)
+                raw = f.read(size - offset_clean)
+            text = raw.decode("utf-8", errors="replace")
+            trimmed = "\n".join(text.splitlines()[-limit:])
+            return {
+                "ok": True,
+                "file": Path(rel_clean).name,
+                "rel_path": rel_clean,
+                "exists": True,
+                "size_bytes": size,
+                "next_offset": size,
+                "unchanged": False,
+                "append": True,
+                "lines": limit,
+                "level": level_clean,
+                "query": query_clean,
+                "content": trimmed,
+            }
+
     max_bytes = 512 * 1024
     with open(target, "rb") as f:
         if size > max_bytes:
             f.seek(size - max_bytes)
         raw = f.read()
     text = raw.decode("utf-8", errors="replace")
-    filtered = filter_log_content(text, level=level, query=query, limit=limit)
+    filtered = filter_log_content(text, level=level_clean, query=query_clean, limit=limit)
     return {
         "ok": True,
         "file": Path(rel_clean).name,
         "rel_path": rel_clean,
         "exists": True,
         "size_bytes": size,
+        "next_offset": size,
+        "unchanged": False,
+        "append": False,
         "lines": limit,
-        "level": level,
-        "query": query,
+        "level": level_clean,
+        "query": query_clean,
         "content": filtered,
     }
 
@@ -450,6 +500,7 @@ def make_monitor_server(host: str, port: int, root_dir: Path) -> ThreadingHTTPSe
             if path == "/api/logs/tail":
                 rel_path = (qs.get("path") or qs.get("file") or [""])[0]
                 raw_lines = (qs.get("lines") or ["120"])[0]
+                raw_offset = (qs.get("since_offset") or ["0"])[0]
                 level = (qs.get("level") or ["all"])[0]
                 query = (qs.get("q") or [""])[0]
                 try:
@@ -457,7 +508,18 @@ def make_monitor_server(host: str, port: int, root_dir: Path) -> ThreadingHTTPSe
                 except ValueError:
                     n_lines = 120
                 try:
-                    data = read_local_log_tail(resolved_root, rel_path, lines=n_lines, level=level, query=query)
+                    since_offset = max(0, int(raw_offset))
+                except ValueError:
+                    since_offset = 0
+                try:
+                    data = read_local_log_tail(
+                        resolved_root,
+                        rel_path,
+                        lines=n_lines,
+                        level=level,
+                        query=query,
+                        since_offset=since_offset,
+                    )
                 except ValueError as exc:
                     self._send_json(400, {"ok": False, "error": str(exc)})
                     return
