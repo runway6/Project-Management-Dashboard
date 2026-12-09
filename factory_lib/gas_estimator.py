@@ -13,8 +13,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 import urllib.request
+import uuid
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -298,7 +300,9 @@ def _save_disk_cache(cache_path: Optional[Path], data: dict[str, Any]) -> None:
         return
     try:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.tmp")
+        tmp = cache_path.with_name(
+            f".{cache_path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:6]}.tmp"
+        )
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         os.replace(tmp, cache_path)
     except OSError:

@@ -275,7 +275,7 @@ class MacControlTests(unittest.TestCase):
     """离线 mock 测试 mac_control.py 的参数构造、日志校验与停机返回解析。"""
 
     def setUp(self) -> None:
-        self.conn = MacConnection(host="192.168.68.84", user="macuser", port=22, root_dir="~/auto-factory")
+        self.conn = MacConnection(host="192.0.2.10", user="macuser", port=22, root_dir="~/auto-factory")
 
     def test_validate_log_filename_and_mock_runners(self) -> None:
         self.assertEqual(validate_log_filename("今日运行看板_2026-11-19.md"), "今日运行看板_2026-11-19.md")
@@ -584,7 +584,7 @@ class PanelProxyModeTests(unittest.TestCase):
     def test_sync_project_proxy_mode_to_mac_validation(self) -> None:
         from factory_lib.mac_control import sync_project_proxy_mode_to_mac
 
-        conn = MacConnection(host="192.168.1.100", user="tester", port=22, root_dir="~/auto-factory")
+        conn = MacConnection(host="192.0.2.10", user="tester", port=22, root_dir="~/auto-factory")
         for bad_id in ("", "../evil", "a/b", "demo;rm"):
             with self.assertRaises(ValueError):
                 sync_project_proxy_mode_to_mac(conn, bad_id, "local_pool")
@@ -639,7 +639,7 @@ class PanelDeployFlowAndQueueTests(unittest.TestCase):
             (FACTORY_DIR / "web" / "panel.html").read_text(encoding="utf-8"), encoding="utf-8"
         )
         (factory / "mac_connection.json").write_text(
-            json.dumps({"host": "192.168.1.100", "user": "tester", "port": 22, "root_dir": "~/auto-factory"}),
+            json.dumps({"host": "192.0.2.10", "user": "tester", "port": 22, "root_dir": "~/auto-factory"}),
             encoding="utf-8",
         )
         save_projects_config(
@@ -1258,7 +1258,7 @@ class PanelDeployFlowAndQueueTests(unittest.TestCase):
     def test_mac_log_tail_4_level_filtering(self) -> None:
         from factory_lib.mac_control import fetch_mac_log_tail
 
-        conn = MacConnection(host="192.168.1.100", user="tester", port=22, root_dir="~/auto-factory")
+        conn = MacConnection(host="192.0.2.10", user="tester", port=22, root_dir="~/auto-factory")
         mixed_log = "\n".join([
             "[01:00:00] [INFO] 开始执行日常任务",
             "[01:00:05] [INFO] 台账汇总：完成 10，失败 0",
@@ -1916,6 +1916,130 @@ class PotetoUpgradeFeaturesTests(unittest.TestCase):
                 self.assertFalse(scheduler.send_webhook_alert_once(cfg_wh, state_obj, "overdue:beta", "重复提醒"))
             self.assertEqual(len(posted), 1)
 
+    def test_pr2_review_fixes_flat_env_auth_precision_summary_sync_webhook_and_gas_concurrency(self) -> None:
+        from unittest.mock import patch
+        import scheduler
+        from factory_lib.gas_estimator import _save_disk_cache
+
+        # 1) 单机平铺模式（_SHARED_ENV 为空）不得向子进程注入 AUTO_FACTORY_SHARED_DIR
+        with patch.object(scheduler, "_SHARED_ENV", ""):
+            flat_env = scheduler.build_child_scheduler_env(self.root, base_env={"AUTO_FACTORY_SHARED_DIR": "/old"})
+            self.assertNotIn("AUTO_FACTORY_SHARED_DIR", flat_env)
+        with patch.object(scheduler, "_SHARED_ENV", str(self.root / "shared")), patch.object(scheduler, "SHARED_DIR", self.root / "shared"):
+            mac_env = scheduler.build_child_scheduler_env(self.root, base_env={})
+            self.assertEqual(mac_env["AUTO_FACTORY_SHARED_DIR"], str(self.root / "shared"))
+
+        # 2) 单号早期 401 后自愈成功 + 另 1 号超时失败 -> 不得误判 auth_expired，必须触发补跑且刷新 res["summary"]
+        factory = self.root / "rev_factory"
+        shared = self.root / "shared"
+        proj_dir = factory / "projects" / "mixed_demo"
+        data_daily = shared / "projects" / "mixed_demo" / "data" / "daily"
+        proj_dir.mkdir(parents=True)
+        data_daily.mkdir(parents=True)
+        (shared / "logs").mkdir(parents=True)
+        (shared / "scheduler").mkdir(parents=True)
+        today_str = scheduler.utc_today()
+        daily_csv = data_daily / f"daily_tasks_{today_str}.csv"
+        calls_log = self.root / "mixed_calls.txt"
+
+        (proj_dir / "main.py").write_text(
+            "import argparse, pathlib\n"
+            "ap = argparse.ArgumentParser()\n"
+            "ap.add_argument('--auto', action='store_true')\n"
+            "ap.add_argument('--range', default='all')\n"
+            "args = ap.parse_args()\n"
+            f"cp = pathlib.Path({str(calls_log)!r})\n"
+            f"dp = pathlib.Path({str(daily_csv)!r})\n"
+            "prev = cp.read_text(encoding='utf-8').splitlines() if cp.is_file() else []\n"
+            "prev.append(args.range)\n"
+            "cp.write_text('\\n'.join(prev) + '\\n', encoding='utf-8')\n"
+            "if len(prev) == 1:\n"
+            "    print('账号1 401 unauthorized 已自动刷新登录成功')\n"
+            "    dp.write_text('序号,钱包摘要,状态,失败原因\\n1,0x123451…example,已完成,\\n2,0x123452…example,失败,proxy timeout\\n', encoding='utf-8-sig')\n"
+            "    print('[AUTO_SUMMARY] {\"total\": 2, \"success\": 1, \"failed\": 1}')\n"
+            "else:\n"
+            "    dp.write_text('序号,钱包摘要,状态,失败原因\\n1,0x123451…example,已完成,\\n2,0x123452…example,已完成,\\n', encoding='utf-8-sig')\n"
+            "    print('[AUTO_SUMMARY] {\"total\": 1, \"success\": 1, \"failed\": 0}')\n",
+            encoding="utf-8",
+        )
+        task_cfg = {
+            "id": "mixed_demo",
+            "name": "混合防误杀测试",
+            "type": "python",
+            "entry": "projects/mixed_demo/main.py",
+            "args": "--auto --range all",
+            "timeout_minutes": 5,
+            "retry": 0,
+            "auto_retry_failed": 1,
+        }
+        state_path = shared / "scheduler" / "scheduler_daily_state.json"
+        with (
+            patch.object(scheduler, "SHARED_DIR", shared),
+            patch.object(scheduler, "LOGS_DIR", shared / "logs"),
+            patch.object(scheduler, "STATE_FILE", state_path),
+        ):
+            res = scheduler.execute_task(task_cfg, retry_failed_delay_sec=0.0, factory_dir=factory)
+            self.assertFalse(res.get("auth_expired", False))
+            self.assertEqual(res["status"], "SUCCESS")
+            self.assertEqual(res.get("auto_retried_range"), "2")
+            self.assertEqual(res["summary"]["total"], 2)
+            self.assertEqual(res["summary"]["success"], 2)
+            self.assertEqual(res["summary"]["failed"], 0)
+            self.assertEqual(calls_log.read_text(encoding="utf-8").splitlines(), ["all", "2"])
+
+            # 3) Webhook 必须显式传 trust_env=False 且不得用旧快照覆盖磁盘上已新写入的 runs[tid]
+            state_path.write_text(
+                json.dumps({"utc_date": today_str, "runs": {"concurrent_job": {"status": "SUCCESS"}}, "report_sent": False}),
+                encoding="utf-8",
+            )
+            client_kwargs_seen: list[dict[str, Any]] = []
+
+            class _CheckClient:
+                def __init__(self, **kw: Any) -> None:
+                    client_kwargs_seen.append(dict(kw))
+
+                def __enter__(self) -> "_CheckClient":
+                    return self
+
+                def __exit__(self, *_a: Any) -> None:
+                    pass
+
+                def post(self, _u: str, json: dict[str, Any]) -> Any:
+                    return type("R", (), {"status_code": 200})()
+
+            stale_state: dict[str, Any] = {"utc_date": today_str, "runs": {}}
+            with patch.object(scheduler.httpx, "Client", _CheckClient):
+                ok = scheduler.send_webhook_alert_once(
+                    {"webhook_url": "https://example.com/hook/123456"},
+                    stale_state,
+                    "overdue:beta",
+                    "test",
+                )
+            self.assertTrue(ok)
+            self.assertEqual(client_kwargs_seen[0].get("trust_env"), False)
+            saved_disk = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertIn("concurrent_job", saved_disk["runs"])
+            self.assertIn("overdue:beta", saved_disk["alerts_sent"])
+
+        # 4) _save_disk_cache 多线程并发写盘零异常（唯一线程+随机临时文件名）
+        cpath = self.root / "concurrent_gas_cache.json"
+        errs: list[Exception] = []
+
+        def _writer(i: int) -> None:
+            try:
+                for j in range(10):
+                    _save_disk_cache(cpath, {"prices": {"BNB": {"price": 500 + i + j}}, "projects": {}})
+            except Exception as exc:
+                errs.append(exc)
+
+        threads = [threading.Thread(target=_writer, args=(k,)) for k in range(6)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        self.assertEqual(errs, [])
+        self.assertTrue(cpath.is_file())
+
     def test_hot_deploy_default_vs_require_idle_and_new_ui_controls(self) -> None:
         from factory_lib.mac_connection import MacConnection
         from factory_lib.release_builder import build_private_release
@@ -1938,7 +2062,7 @@ class PotetoUpgradeFeaturesTests(unittest.TestCase):
         (mini_factory / "mac/run-current.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
         save_projects_config(mini_factory / "projects.yaml", {"tasks": []}, factory_dir=mini_factory)
         built = build_private_release(mini_factory, self.root / "rel_out", False, (), release_id="rel-hot-1")
-        conn = MacConnection("192.168.1.100", "tester", 22, "~/auto-factory", False, ())
+        conn = MacConnection("192.0.2.10", "tester", 22, "~/auto-factory", False, ())
 
         runner_hot = FakeSSHRunner()
         res_hot = deploy(conn, built, runner_hot, factory_dir=mini_factory)

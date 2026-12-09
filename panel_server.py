@@ -1503,15 +1503,36 @@ class ClientLifecycleManager:
         self._stop_event.set()
 
 
+def _resolve_mac_share_dir(factory_dir: Path) -> Optional[Path]:
+    """解析可选的远端 Mac 共享挂载目录（优先环境变量 AUTO_FACTORY_MAC_SHARE_DIR，不硬编码个人盘符）。"""
+    env_dir = os.environ.get("AUTO_FACTORY_MAC_SHARE_DIR", "").strip()
+    if env_dir:
+        cand = Path(env_dir).expanduser()
+        try:
+            if cand.is_dir():
+                return cand
+        except OSError:
+            return None
+    if os.name == "nt" and Path(factory_dir).resolve() == FACTORY_DIR.resolve():
+        default_win_share = Path("M:/")
+        try:
+            if default_win_share.is_dir():
+                return default_win_share
+        except OSError:
+            return None
+    return None
+
+
 def _read_proxy_pool_status(factory_dir: Path) -> dict[str, Any]:
-    """只读读取代理池活端口快照（生产模式优先 Mac M:\\ 共享快照，回退本地 snapshots）。"""
+    """只读读取代理池活端口快照（优先自定义环境变量与 Mac 共享目录，回退本地快照）。"""
     resolved = Path(factory_dir).resolve()
     candidates: list[tuple[Path, str]] = []
     env_snap = os.environ.get("AUTO_FACTORY_PROXY_SNAPSHOT", "").strip()
     if env_snap:
         candidates.append((Path(env_snap).expanduser(), "自定义快照"))
-    if resolved == FACTORY_DIR.resolve():
-        candidates.append((Path("M:/live_clash_ports.json"), "Mac 共享代理池"))
+    mac_share = _resolve_mac_share_dir(resolved)
+    if mac_share is not None:
+        candidates.append((mac_share / "live_clash_ports.json", "Mac 共享代理池"))
     candidates.append((resolved / "shared" / "live_clash_ports.json", "共享代理池"))
     candidates.append((resolved / "live_clash_ports.json", "本机代理池"))
 
@@ -1590,10 +1611,10 @@ def _read_task_accounts_best_source(
     is_today: bool,
     conn_path: Path,
 ) -> dict[str, Any]:
-    """优先从 Mac 实时共享盘 M:\\ 读取脱敏账号台账，缺失时平滑回退本地目录。"""
+    """优先从 Mac 共享目录（AUTO_FACTORY_MAC_SHARE_DIR）读取脱敏账号台账，缺失时平滑回退本地目录。"""
     resolved = Path(factory_dir).resolve()
-    if resolved == FACTORY_DIR.resolve():
-        mac_share = Path("M:/")
+    mac_share = _resolve_mac_share_dir(resolved)
+    if mac_share is not None:
         try:
             if (mac_share / "projects").is_dir():
                 acct_m = read_sanitized_daily_accounts(mac_share, task_id, target_date, is_today=is_today)
@@ -1624,6 +1645,7 @@ def make_panel_server(
     html_path = resolved_dir / "web" / "panel.html"
     op_lock = threading.Lock()
     gas_lock = threading.Lock()
+    gas_fetch_lock = threading.Lock()
     gas_cache: dict[str, Any] = {"ts": 0.0, "data": None}
     gas_fetcher = gas_summary_fetcher or fetch_mac_gas_summary
     gas_est_opts = dict(gas_estimator_kwargs or {})
@@ -1850,32 +1872,33 @@ def make_panel_server(
                         {"ok": True, "available": False, "projects": {}, "totals": {}, "error": "尚未配置 mac_connection.json"},
                     )
                     return
-                now_ts = time.monotonic()
-                with gas_lock:
-                    cached = gas_cache.get("data")
-                    if not force_refresh and cached is not None and (now_ts - float(gas_cache.get("ts") or 0.0)) < 30.0:
-                        self._send_json(200, cached)
-                        return
-                try:
-                    conn = load_mac_connection(conn_path)
-                    raw_payload = gas_fetcher(conn)
-                    payload = (
-                        enrich_gas_summary_with_estimates(
-                            raw_payload,
-                            cache_path=gas_est_cache_path,
-                            force_refresh=force_refresh,
-                            **gas_est_opts,
+                with gas_fetch_lock:
+                    now_ts = time.monotonic()
+                    with gas_lock:
+                        cached = gas_cache.get("data")
+                        if not force_refresh and cached is not None and (now_ts - float(gas_cache.get("ts") or 0.0)) < 30.0:
+                            self._send_json(200, cached)
+                            return
+                    try:
+                        conn = load_mac_connection(conn_path)
+                        raw_payload = gas_fetcher(conn)
+                        payload = (
+                            enrich_gas_summary_with_estimates(
+                                raw_payload,
+                                cache_path=gas_est_cache_path,
+                                force_refresh=force_refresh,
+                                **gas_est_opts,
+                            )
+                            if isinstance(raw_payload, dict)
+                            else raw_payload
                         )
-                        if isinstance(raw_payload, dict)
-                        else raw_payload
-                    )
-                    if isinstance(payload, dict) and payload.get("available"):
-                        with gas_lock:
-                            gas_cache["data"] = payload
-                            gas_cache["ts"] = time.monotonic()
-                    self._send_json(200, payload)
-                except Exception as exc:
-                    self._send_json(200, {"ok": True, "available": False, "projects": {}, "totals": {}, "error": str(exc)})
+                        if isinstance(payload, dict) and payload.get("available"):
+                            with gas_lock:
+                                gas_cache["data"] = payload
+                                gas_cache["ts"] = time.monotonic()
+                        self._send_json(200, payload)
+                    except Exception as exc:
+                        self._send_json(200, {"ok": True, "available": False, "projects": {}, "totals": {}, "error": str(exc)})
                 return
 
             if path.startswith("/api/tasks/") and path.endswith("/accounts"):

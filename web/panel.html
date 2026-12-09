@@ -3022,7 +3022,7 @@
     if (!d || !d.available) {
       sub.textContent = d && d.error
         ? `读取代理池快照失败: ${d.error}`
-        : "尚未检测到 live_clash_ports.json 快照（需挂载 Mac M:\\ 共享目录或本地生成快照）";
+        : "尚未检测到 live_clash_ports.json 快照（可配置环境变量 AUTO_FACTORY_MAC_SHARE_DIR 或在本地生成快照）";
       grid.innerHTML = "";
       meta.textContent = "";
       return;
@@ -3223,7 +3223,7 @@
     const chkAll = document.getElementById("acctCheckAll");
     if (!tbody) return;
     if (!acctModalData || !acctModalData.available) {
-      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:26px;">当前日期暂无可读取的账号台账 CSV（等待任务运行或检查 Mac 共享盘 M:\\ 是否已挂载）</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:26px;">当前日期暂无可读取的账号台账 CSV（等待任务运行或检查 Mac 共享目录配置）</td></tr>`;
       if (chkAll) chkAll.checked = false;
       updateAccountActionButtons();
       return;
@@ -3272,7 +3272,7 @@
     }
     if (badgeEl && acctModalData) {
       const originLabel = acctModalData.data_origin === "mac_shared"
-        ? "Mac 实时共享 M:\\"
+        ? "Mac 共享目录"
         : (acctModalData.data_origin === "local" ? "本地台账" : "暂无台账");
       const srcLabel = acctModalData.source === "daily_csv"
         ? "每日台账"

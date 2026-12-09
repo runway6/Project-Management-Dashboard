@@ -84,6 +84,22 @@ def resolve_live_release_id(live_dir: Path) -> str:
     return os.environ.get("AUTO_FACTORY_RELEASE_ID", "local")
 
 
+def build_child_scheduler_env(
+    live_dir: Path,
+    base_env: Optional[Mapping[str, str]] = None,
+) -> dict[str, str]:
+    """构造守护进程拉起 `--run-now` 子进程的环境变量：仅在双机 shared 模式下透传 AUTO_FACTORY_SHARED_DIR，防止单机平铺模式路径嵌套。"""
+    env = dict(base_env if base_env is not None else os.environ)
+    if _SHARED_ENV:
+        env["AUTO_FACTORY_SHARED_DIR"] = str(SHARED_DIR)
+    else:
+        env.pop("AUTO_FACTORY_SHARED_DIR", None)
+    env["AUTO_FACTORY_RELEASE_ID"] = resolve_live_release_id(live_dir)
+    env["PYTHONUNBUFFERED"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -348,14 +364,25 @@ def send_webhook_alert_once(
     if alert_key in sent_list:
         return False
     try:
-        with httpx.Client(timeout=10.0) as client:
+        with httpx.Client(timeout=10.0, trust_env=False) as client:
             resp = client.post(webhook, json={"msg_type": "text", "content": {"text": text}})
             if resp.status_code >= 400:
                 return False
-        sent_list.append(alert_key)
+        # 落盘前重读最新 state 再合并 alerts_sent，绝不覆盖并发子进程刚写入的 runs[tid]
+        latest = load_daily_state()
+        latest_sent = latest.setdefault("alerts_sent", [])
+        if not isinstance(latest_sent, list):
+            latest_sent = []
+            latest["alerts_sent"] = latest_sent
+        if alert_key not in latest_sent:
+            latest_sent.append(alert_key)
+        if len(latest_sent) > 200:
+            del latest_sent[:-200]
+        save_daily_state(latest)
+        if alert_key not in sent_list:
+            sent_list.append(alert_key)
         if len(sent_list) > 200:
             del sent_list[:-200]
-        save_daily_state(state)
         return True
     except Exception:
         return False
@@ -577,8 +604,37 @@ def execute_task(
             acct_snap = {"available": False, "source": "none", "failed_indices": [], "failed_range": "", "summary": {"total": 0, "failed": 0}}
 
         failed_indices = list(acct_snap.get("failed_indices") or [])
-        had_failure = (res.get("status") != "SUCCESS") or (len(failed_indices) > 0)
-        if had_failure and AUTH_HINT_RE.search(last_out_text):
+
+        def _is_auth_expired_for_run(snap: Mapping[str, Any], log_tail: str, proc_failed: bool) -> bool:
+            if snap.get("source") == "daily_csv":
+                failed_rows = [
+                    r for r in (snap.get("rows") or [])
+                    if isinstance(r, Mapping) and r.get("status") == "failed"
+                ]
+                if failed_rows:
+                    if any(AUTH_HINT_RE.search(str(r.get("reason") or "")) for r in failed_rows):
+                        return True
+                    # 若失败行均有非鉴权失败原因（如网络超时），绝不因早期已自愈账号日志中的 401 误杀整项目
+                    if any(str(r.get("reason") or "").strip() for r in failed_rows):
+                        return False
+                    return bool(proc_failed and AUTH_HINT_RE.search(log_tail))
+                return False
+            return bool(proc_failed and AUTH_HINT_RE.search(log_tail))
+
+        def _sync_res_summary_from_snap(snap: Mapping[str, Any]) -> None:
+            sm_new = snap.get("summary") if isinstance(snap.get("summary"), Mapping) else {}
+            if snap.get("source") == "daily_csv" and int(sm_new.get("total") or 0) > 0:
+                cur_sm = res.get("summary") if isinstance(res.get("summary"), dict) else {}
+                res["summary"] = {
+                    **cur_sm,
+                    "total": int(sm_new.get("total") or 0),
+                    "success": int(sm_new.get("completed") or 0),
+                    "skipped": int(sm_new.get("skipped_done") or 0) + int(sm_new.get("skipped_other") or 0),
+                    "failed": int(sm_new.get("failed") or 0),
+                }
+
+        proc_failed = res.get("status") != "SUCCESS"
+        if _is_auth_expired_for_run(acct_snap, last_out_text, proc_failed):
             res["auth_expired"] = True
         elif (
             not is_manual_override
@@ -601,6 +657,8 @@ def execute_task(
                     f"(第 {r_idx}/{auto_retry_rounds} 轮 | 失败单号 {len(cur_failed)} 个: --range {cur_range})",
                     flush=True,
                 )
+                r_out = ""
+                r_rc = 0
                 try:
                     env = _build_subproc_env()
                     with open(task_log_path, "a+b") as log_fp:
@@ -621,6 +679,7 @@ def execute_task(
                         )
                         try:
                             r_proc.wait(timeout=timeout_sec)
+                            r_rc = int(r_proc.returncode or 0)
                         except subprocess.TimeoutExpired:
                             r_proc.kill()
                             r_proc.wait()
@@ -634,9 +693,6 @@ def execute_task(
                             r_from = max(r_start, r_end - 256 * 1024)
                             log_fp.seek(r_from)
                             r_out = log_fp.read(r_end - r_from).decode("utf-8", errors="replace")
-                            if AUTH_HINT_RE.search(r_out):
-                                res["auth_expired"] = True
-                                break
                 except Exception:
                     break
 
@@ -648,7 +704,11 @@ def execute_task(
                     acct_snap = read_sanitized_daily_accounts(data_root, task_id, utc_today(), is_today=True)
                 except Exception:
                     break
+                _sync_res_summary_from_snap(acct_snap)
                 rem_failed = list(acct_snap.get("failed_indices") or [])
+                if _is_auth_expired_for_run(acct_snap, r_out, r_rc != 0):
+                    res["auth_expired"] = True
+                    break
                 if acct_snap.get("source") == "daily_csv" and len(rem_failed) == 0 and int(acct_snap["summary"].get("total") or 0) > 0:
                     res["status"] = "SUCCESS"
                     res.pop("error", None)
@@ -739,7 +799,7 @@ def generate_daily_markdown_report(cfg: dict[str, Any], state: dict[str, Any]) -
     webhook = str(cfg.get("webhook_url", "")).strip()
     if webhook and not state.get("report_sent") and utc_hm() >= str(cfg.get("daily_report_utc", "12:00")):
         try:
-            with httpx.Client(timeout=10.0) as client:
+            with httpx.Client(timeout=10.0, trust_env=False) as client:
                 client.post(webhook, json={"msg_type": "text", "content": {"text": report_content}})
             state["report_sent"] = True
         except Exception:
@@ -886,11 +946,7 @@ def main() -> None:
                 live_venv_py = live_dir / ".scheduler-venv" / "bin" / "python"
                 py_exec = str(live_venv_py) if (os.name != "nt" and live_venv_py.is_file()) else sys.executable
 
-                env = os.environ.copy()
-                env["AUTO_FACTORY_SHARED_DIR"] = str(SHARED_DIR)
-                env["AUTO_FACTORY_RELEASE_ID"] = resolve_live_release_id(live_dir)
-                env["PYTHONUNBUFFERED"] = "1"
-                env["PYTHONIOENCODING"] = "utf-8"
+                env = build_child_scheduler_env(live_dir)
                 proc = subprocess.Popen(
                     [py_exec, sched_script, "--run-now", tid],
                     cwd=str(live_dir),
