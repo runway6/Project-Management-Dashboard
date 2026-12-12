@@ -53,6 +53,11 @@ from factory_lib.mac_control import (  # noqa: E402
     sync_project_proxy_mode_to_mac,
     sync_projects_yaml_to_mac,
 )
+from factory_lib.project_tags import (  # noqa: E402
+    detect_project_tags,
+    get_tag_presets,
+    normalize_tags,
+)
 from factory_lib.projects_config import (  # noqa: E402
     add_task,
     archive_task,
@@ -110,23 +115,24 @@ def _load_status_module(factory_dir: Path) -> Any:
     return mod
 
 
-def _scan_unregistered_dirs(factory_dir: Path, cfg: dict[str, Any]) -> list[dict[str, str]]:
+def _scan_unregistered_dirs(factory_dir: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
     projects_dir = factory_dir / "projects"
     if not projects_dir.is_dir():
         return []
     registered = {str(t.get("id", "")).strip() for t in cfg.get("tasks", [])}
-    out: list[dict[str, str]] = []
+    out: list[dict[str, Any]] = []
     for p in sorted(projects_dir.iterdir()):
         if not p.is_dir() or p.name.startswith(".") or p.name in registered:
             continue
+        detected = detect_project_tags(p)
         if (p / "main.py").is_file():
-            out.append({"id": p.name, "type": "python", "entry": f"projects/{p.name}/main.py", "args": "--action daily"})
+            out.append({"id": p.name, "type": "python", "entry": f"projects/{p.name}/main.py", "args": "--action daily", "detected_tags": detected})
         elif (p / "index.js").is_file():
-            out.append({"id": p.name, "type": "node", "entry": f"projects/{p.name}/index.js", "args": "--once --range all"})
+            out.append({"id": p.name, "type": "node", "entry": f"projects/{p.name}/index.js", "args": "--once --range all", "detected_tags": detected})
         else:
             py_files = sorted(p.glob("*.py"))
             if py_files:
-                out.append({"id": p.name, "type": "python", "entry": f"projects/{p.name}/{py_files[0].name}", "args": "--action daily"})
+                out.append({"id": p.name, "type": "python", "entry": f"projects/{p.name}/{py_files[0].name}", "args": "--action daily", "detected_tags": detected})
     return out
 
 
@@ -320,6 +326,7 @@ def diff_projects_yaml(local_text: str, remote_text: Optional[str]) -> dict[str,
         ("retry", "重试次数"),
         ("auto_retry_failed", "失败自动补跑轮数"),
         ("name", "显示名称"),
+        ("tags", "项目标签"),
         ("entry", "入口路径"),
         ("type", "运行类型"),
     )
@@ -541,6 +548,21 @@ def save_project_proxy_mode(factory_dir: Path, task: dict[str, Any], proxy_mode:
     }
 
 
+def _resolve_task_project_dir(factory_dir: Path, task: dict[str, Any]) -> Optional[Path]:
+    """根据任务 entry 或 id 解析项目根目录路径。"""
+    entry_rel = str(task.get("entry") or "").strip().replace("\\", "/")
+    if entry_rel:
+        cand = (factory_dir / entry_rel).parent
+        if cand.is_dir():
+            return cand
+    tid = str(task.get("id") or "").strip()
+    if tid:
+        cand = factory_dir / "projects" / tid
+        if cand.is_dir():
+            return cand
+    return None
+
+
 def _enrich_config_for_ui(cfg: dict[str, Any], factory_dir: Optional[Path] = None) -> dict[str, Any]:
     out = dict(cfg)
     rep_utc = str(cfg.get("daily_report_utc") or "12:00")
@@ -549,13 +571,24 @@ def _enrich_config_for_ui(cfg: dict[str, Any], factory_dir: Optional[Path] = Non
     for t in cfg.get("tasks", []):
         item = dict(t)
         item["shanghai_time"] = utc_to_shanghai_hm(str(t.get("utc_time") or ""))
+        detected_tags: list[str] = []
         if factory_dir is not None:
             item["cli_profile"] = inspect_project_cli(factory_dir, item)
             proxy_prof = inspect_project_proxy(factory_dir, item)
             item["proxy_profile"] = proxy_prof
             item["proxy_mode"] = proxy_prof["mode"]
+            proj_dir = _resolve_task_project_dir(factory_dir, item)
+            if proj_dir is not None:
+                detected_tags = detect_project_tags(proj_dir)
         else:
             item["proxy_mode"] = "local_pool"
+        item["detected_tags"] = detected_tags
+        if "tags" in item and isinstance(item["tags"], list):
+            item["tags_source"] = "manual"
+            item["effective_tags"] = list(item["tags"])
+        else:
+            item["tags_source"] = "auto"
+            item["effective_tags"] = list(detected_tags)
         enriched_tasks.append(item)
     out["tasks"] = enriched_tasks
     return out
@@ -1753,6 +1786,7 @@ def make_panel_server(
             return {
                 "ok": True,
                 "config": _enrich_config_for_ui(cfg, resolved_dir),
+                "tag_presets": get_tag_presets(),
                 "unregistered_dirs": _scan_unregistered_dirs(resolved_dir, cfg),
                 "suggested_utc_time": suggested_utc,
                 "suggested_shanghai_time": utc_to_shanghai_hm(suggested_utc),
@@ -2034,6 +2068,12 @@ def make_panel_server(
                         "enabled": body.get("enabled", True),
                         "archived": body.get("archived", False),
                     }
+                    tags_mode = str(body.get("tags_mode") or "").strip().lower()
+                    if tags_mode != "auto" and "tags" in body and body.get("tags") is not None:
+                        raw_tags = body.get("tags")
+                        if not isinstance(raw_tags, (list, str)):
+                            raise ValueError("tags 字段必须为字符串列表或 null")
+                        task_dict["tags"] = normalize_tags(raw_tags)
                     proxy_res: Optional[dict[str, Any]] = None
                     with op_lock:
                         cfg = load_projects_config(yaml_path)
@@ -2306,6 +2346,14 @@ def make_panel_server(
                 try:
                     body = self._read_json_body(required=True)
                     updates = dict(body)
+                    tags_mode = str(updates.pop("tags_mode", "") or "").strip().lower()
+                    if tags_mode == "auto":
+                        updates["tags"] = None
+                    elif "tags" in updates and updates.get("tags") is not None:
+                        raw_tags = updates.get("tags")
+                        if not isinstance(raw_tags, (list, str)):
+                            raise ValueError("tags 字段必须为字符串列表或 null")
+                        updates["tags"] = normalize_tags(raw_tags)
                     raw_proxy_mode = updates.pop("proxy_mode", None)
                     proxy_mode_clean: Optional[str] = None
                     if raw_proxy_mode is not None and str(raw_proxy_mode).strip() != "":

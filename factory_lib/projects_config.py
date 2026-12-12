@@ -7,10 +7,13 @@ Windows 本地 `projects.yaml` 是唯一权威排期配置源，Mac 仅读取同
 from __future__ import annotations
 
 import copy
+import json
 import os
 import re
 from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, Optional, Sequence
+
+from factory_lib.project_tags import MAX_TAG_LENGTH, MAX_TAGS_PER_TASK, normalize_tags
 
 DEFAULT_TIMEZONE = "UTC"
 DEFAULT_DAILY_REPORT_UTC = "12:00"
@@ -83,7 +86,7 @@ def normalize_task(raw_task: Mapping[str, Any]) -> dict[str, Any]:
             return int(str(val).strip())
         return val
 
-    return {
+    task_dict: dict[str, Any] = {
         "id": tid,
         "name": str(raw_task.get("name") or f"{tid} 每日自动任务").strip(),
         "enabled": enabled,
@@ -97,6 +100,10 @@ def normalize_task(raw_task: Mapping[str, Any]) -> dict[str, Any]:
         "auto_retry_failed": _norm_int(raw_auto_retry_failed),
         "grace_minutes": _norm_int(raw_grace_minutes),
     }
+    if "tags" in raw_task and raw_task.get("tags") is not None:
+        raw_tags = raw_task.get("tags")
+        task_dict["tags"] = normalize_tags(raw_tags) if isinstance(raw_tags, (list, tuple, set, str)) else raw_tags
+    return task_dict
 
 
 def normalize_projects_config(raw_data: Optional[Mapping[str, Any]]) -> dict[str, Any]:
@@ -122,6 +129,22 @@ def normalize_projects_config(raw_data: Optional[Mapping[str, Any]]) -> dict[str
     }
 
 
+def _parse_inline_yaml_list(raw_val: str) -> list[str]:
+    """解析单行 YAML 数组（如 `["EVM", "X"]` 或 `[EVM, X]`）。"""
+    s = raw_val.strip()
+    if s == "[]":
+        return []
+    try:
+        loaded = json.loads(s)
+        if isinstance(loaded, list):
+            return normalize_tags(loaded)
+    except Exception:
+        pass
+    inner = s[1:-1] if (s.startswith("[") and s.endswith("]")) else s
+    parts = [p.strip().strip('"').strip("'") for p in inner.split(",")]
+    return normalize_tags(parts)
+
+
 def _fallback_parse_yaml(text: str) -> dict[str, Any]:
     """当 PyYAML 不可用时的轻量级兼容解析器。"""
     cfg: dict[str, Any] = {
@@ -131,6 +154,7 @@ def _fallback_parse_yaml(text: str) -> dict[str, Any]:
         "tasks": [],
     }
     current_task: Optional[dict[str, Any]] = None
+    in_tags_block = False
     for raw_line in text.splitlines():
         line = raw_line.split("#", 1)[0].rstrip()
         if not line.strip():
@@ -141,17 +165,33 @@ def _fallback_parse_yaml(text: str) -> dict[str, Any]:
                 cfg["tasks"].append(current_task)
             val = stripped.split(":", 1)[1].strip().strip('"').strip("'")
             current_task = {"id": val}
+            in_tags_block = False
+        elif current_task is not None and in_tags_block and stripped.startswith("- "):
+            tag_val = stripped[2:].strip().strip('"').strip("'")
+            if tag_val:
+                current_task.setdefault("tags", [])
+                if isinstance(current_task["tags"], list):
+                    current_task["tags"].append(tag_val)
         elif current_task is not None and line.startswith("  ") and ":" in stripped:
+            in_tags_block = False
             k, v = stripped.split(":", 1)
             k = k.strip()
-            v = v.strip().strip('"').strip("'")
+            raw_v = v.strip()
+            v = raw_v.strip('"').strip("'")
             if k in ("enabled", "archived"):
                 current_task[k] = v.lower() in ("true", "1", "yes")
             elif k in ("timeout_minutes", "retry", "auto_retry_failed", "grace_minutes"):
                 current_task[k] = int(v) if v.lstrip("-").isdigit() else v
+            elif k == "tags":
+                if raw_v == "":
+                    current_task["tags"] = []
+                    in_tags_block = True
+                else:
+                    current_task["tags"] = _parse_inline_yaml_list(raw_v)
             else:
                 current_task[k] = v
         elif ":" in stripped and not stripped.startswith("-"):
+            in_tags_block = False
             k, v = stripped.split(":", 1)
             k = k.strip()
             v = v.strip().strip('"').strip("'")
@@ -274,6 +314,19 @@ def validate_projects_config(data: Mapping[str, Any], factory_dir: Path) -> list
         if not _is_entry_inside_projects(entry, Path(factory_dir)):
             errors.append(f"任务 '{tid or idx}' 的入口路径 '{entry}' 非法，必须位于 projects/ 子目录内")
 
+        if "tags" in raw and raw.get("tags") is not None:
+            raw_tags = raw.get("tags")
+            if not isinstance(raw_tags, list):
+                errors.append(f"任务 '{tid or idx}' 的 tags 必须是字符串列表")
+            else:
+                if len(raw_tags) > MAX_TAGS_PER_TASK:
+                    errors.append(f"任务 '{tid or idx}' 的标签数量超过上限 ({MAX_TAGS_PER_TASK})")
+                for tg in raw_tags:
+                    if not isinstance(tg, str) or not tg.strip():
+                        errors.append(f"任务 '{tid or idx}' 包含空或非字符串标签: {tg!r}")
+                    elif len(tg.strip()) > MAX_TAG_LENGTH:
+                        errors.append(f"任务 '{tid or idx}' 的标签 '{tg}' 超过 {MAX_TAG_LENGTH} 个字符上限")
+
     return errors
 
 
@@ -322,6 +375,9 @@ def _render_projects_yaml(cfg: Mapping[str, Any]) -> str:
                 item_lines.append(f"    auto_retry_failed: {int(t['auto_retry_failed'])}")
             if int(t.get("grace_minutes", 30)) != 30:
                 item_lines.append(f"    grace_minutes: {int(t['grace_minutes'])}")
+            if "tags" in t and isinstance(t["tags"], list):
+                tags_rendered = ", ".join(_yaml_quote(tg) for tg in t["tags"])
+                item_lines.append(f"    tags: [{tags_rendered}]")
             item_lines.append("")
             lines.extend(item_lines)
     return "\n".join(lines).rstrip() + "\n"
@@ -420,11 +476,15 @@ def update_task(data: dict[str, Any], task_id: str, updates: Mapping[str, Any]) 
         "grace_minutes",
         "enabled",
         "archived",
+        "tags",
     }
     merged = dict(tasks[target_idx])
     for key, val in updates.items():
         if key in allowed_fields:
-            merged[key] = val
+            if key == "tags" and val is None:
+                merged.pop("tags", None)
+            else:
+                merged[key] = val
     if updates.get("enabled") is True and "archived" not in updates:
         merged["archived"] = False
 
