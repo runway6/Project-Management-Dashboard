@@ -176,6 +176,75 @@
     .arg-tag.proxy-pool { background: rgba(34,197,94,0.10); border-color: rgba(34,197,94,0.28); color: #86efac; }
     .arg-tag.proxy-dyn { background: rgba(245,158,11,0.14); border-color: rgba(245,158,11,0.36); color: #fcd34d; }
     .arg-tag.proxy-direct { background: rgba(148,163,184,0.12); border-color: rgba(148,163,184,0.28); color: #cbd5e1; }
+    .proj-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+    .proj-tag {
+      display: inline-flex; align-items: center; gap: 3px;
+      font-family: var(--mono); font-size: 11.5px; font-weight: 600; line-height: 1.25;
+      padding: 2px 7px; border-radius: 999px; white-space: nowrap;
+      border: 1px solid rgba(148,163,184,0.28); background: rgba(148,163,184,0.12); color: #cbd5e1;
+    }
+    .proj-tag.cat-chain {
+      background: rgba(129,140,248,0.16); border-color: rgba(129,140,248,0.42); color: #c7d2fe;
+    }
+    .proj-tag.cat-social {
+      background: rgba(56,189,248,0.15); border-color: rgba(56,189,248,0.40); color: #7dd3fc;
+    }
+    .proj-tag.cat-mail {
+      background: rgba(52,211,153,0.15); border-color: rgba(52,211,153,0.40); color: #6ee7b7;
+    }
+    .proj-tag.cat-mail-gmail {
+      background: rgba(251,146,60,0.16); border-color: rgba(251,146,60,0.42); color: #fdba74;
+    }
+    .proj-tag.cat-custom {
+      background: rgba(192,132,252,0.14); border-color: rgba(192,132,252,0.36); color: #e9d5ff;
+    }
+    .tag-editor-box {
+      background: #0b1220; border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px 12px; display: flex; flex-direction: column; gap: 9px;
+    }
+    .tag-editor-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    }
+    .tag-order-bar {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+      padding: 6px 8px; border-radius: 8px; background: rgba(15,23,42,0.72);
+      border: 1px dashed rgba(148,163,184,0.25); min-height: 34px;
+    }
+    .tag-order-item {
+      font-family: var(--mono); font-size: 12px; font-weight: 600;
+      padding: 3px 8px; border-radius: 999px; display: inline-flex; align-items: center; gap: 5px;
+      border: 1px solid rgba(148,163,184,0.32); background: rgba(148,163,184,0.12); color: #e2e8f0;
+    }
+    .tag-order-item.is-primary { box-shadow: 0 0 0 1px rgba(250,204,21,0.45); }
+    .tag-order-item .t-pin, .tag-order-item .t-del {
+      cursor: pointer; opacity: 0.78; font-size: 11px; padding: 0 2px;
+    }
+    .tag-order-item .t-pin:hover, .tag-order-item .t-del:hover { opacity: 1; color: #fff; }
+    .tag-picker-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+    .tag-chip-btn {
+      font-family: var(--mono); font-size: 12px; font-weight: 600;
+      padding: 4px 10px; border-radius: 999px; cursor: pointer;
+      background: #10192b; border: 1px solid var(--border); color: var(--muted);
+      transition: all 0.14s; display: inline-flex; align-items: center; gap: 4px;
+    }
+    .tag-chip-btn:hover { border-color: var(--accent); color: var(--text); }
+    .tag-chip-btn.selected.cat-chain {
+      background: rgba(129,140,248,0.24); border-color: #818cf8; color: #e0e7ff;
+    }
+    .tag-chip-btn.selected.cat-social {
+      background: rgba(56,189,248,0.22); border-color: #38bdf8; color: #e0f2fe;
+    }
+    .tag-chip-btn.selected.cat-mail {
+      background: rgba(52,211,153,0.22); border-color: #34d399; color: #d1fae5;
+    }
+    .tag-chip-btn.selected.cat-mail-gmail {
+      background: rgba(251,146,60,0.24); border-color: #fb923c; color: #ffedd5;
+    }
+    .tag-chip-btn.selected.cat-custom {
+      background: rgba(192,132,252,0.22); border-color: #c084fc; color: #f3e8ff;
+    }
+    .tag-custom-row { display: flex; gap: 6px; align-items: center; }
+    .tag-custom-row input { flex: 1; padding: 6px 10px; font-size: 13px; }
     .act-cell { display: flex; flex-direction: column; gap: 5px; min-width: 210px; }
     .act-row { display: flex; gap: 5px; flex-wrap: nowrap; }
     @media (min-width: 1760px) {
@@ -563,6 +632,24 @@
           <option value="direct">🔗 本机直连（direct · 不走代理）</option>
         </select>
         <div class="sub-muted" id="fProxyHint" style="margin-top:2px;"></div>
+      </div>
+      <div class="field form-full">
+        <div class="tag-editor-head">
+          <label style="margin:0;">项目标签（钱包 / 邮箱 / 社交任务，自动识别并支持手动微调）</label>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span class="pill off" id="fTagsModeBadge" style="font-size:11.5px;padding:1px 8px;">✨ 自动识别</span>
+            <button type="button" class="btn btn-sm" id="fTagsResetBtn" onclick="resetTagsToAuto()" style="display:none;">↺ 恢复自动</button>
+          </div>
+        </div>
+        <div class="tag-editor-box">
+          <div class="tag-order-bar" id="fTagOrderBar"></div>
+          <div class="tag-picker-grid" id="fTagPresetsGrid"></div>
+          <div class="tag-custom-row">
+            <input id="fCustomTagInput" placeholder="添加自定义标签（如 Base、需打码，回车或逗号分隔）" onkeydown="onCustomTagKeydown(event)" />
+            <button type="button" class="btn btn-sm" onclick="addCustomTagFromInput()">＋ 添加</button>
+          </div>
+          <div class="sub-muted" id="fTagsAutoHint" style="font-size:12px;"></div>
+        </div>
       </div>
     </div>
     <div class="modal-foot">
@@ -1324,6 +1411,74 @@
     return `<span class="pill off">⏳ 待执行</span>`;
   }
 
+  const FALLBACK_TAG_PRESETS = [
+    { value: "EVM", label: "EVM", category: "chain", hint: "EVM 钱包登录（ETH / BSC / Base 等）" },
+    { value: "SOL", label: "SOL", category: "chain", hint: "Solana 钱包登录" },
+    { value: "Sui", label: "Sui", category: "chain", hint: "Sui 钱包 / zkLogin" },
+    { value: "BTC", label: "BTC", category: "chain", hint: "Bitcoin 钱包登录" },
+    { value: "Substrate", label: "Substrate", category: "chain", hint: "Substrate / Polkadot 钱包" },
+    { value: "Gmail", label: "Gmail", category: "mail", hint: "Google / Gmail 注册登录" },
+    { value: "Outlook", label: "Outlook", category: "mail", hint: "Outlook / 普通邮箱注册登录" },
+    { value: "邮箱", label: "邮箱", category: "mail", hint: "通用邮箱 / IMAP 接码登录" },
+    { value: "X", label: "X", category: "social", hint: "需绑定或执行推特 (X) 任务" },
+    { value: "TG", label: "TG", category: "social", hint: "需绑定或执行 Telegram 任务" },
+    { value: "DC", label: "DC", category: "social", hint: "需绑定或执行 Discord 任务" },
+    { value: "GitHub", label: "GitHub", category: "social", hint: "需绑定或使用 GitHub" },
+  ];
+
+  function getTagPresets() {
+    if (localData && Array.isArray(localData.tag_presets) && localData.tag_presets.length) {
+      return localData.tag_presets;
+    }
+    return FALLBACK_TAG_PRESETS;
+  }
+
+  function normalizeTagClient(raw) {
+    const s = String(raw || "").replace(/[\r\n\t]+/g, " ").trim();
+    if (!s) return "";
+    const aliases = {
+      evm: "EVM", sol: "SOL", solana: "SOL", sui: "Sui", btc: "BTC", bitcoin: "BTC",
+      substrate: "Substrate", polkadot: "Substrate",
+      gmail: "Gmail", google: "Gmail", "谷歌": "Gmail",
+      outlook: "Outlook", hotmail: "Outlook", "微软邮箱": "Outlook",
+      mail: "邮箱", email: "邮箱", "邮箱": "邮箱",
+      x: "X", twitter: "X", "推特": "X",
+      tg: "TG", telegram: "TG",
+      dc: "DC", discord: "DC",
+      github: "GitHub",
+    };
+    return aliases[s.toLowerCase()] || s;
+  }
+
+  function getTagCssClass(tag) {
+    const norm = normalizeTagClient(tag);
+    if (norm === "Gmail") return "cat-mail-gmail";
+    const preset = getTagPresets().find(p => p.value.toLowerCase() === norm.toLowerCase());
+    if (!preset) return "cat-custom";
+    if (preset.category === "chain") return "cat-chain";
+    if (preset.category === "social") return "cat-social";
+    if (preset.category === "mail") return "cat-mail";
+    return "cat-custom";
+  }
+
+  function getTagHint(tag) {
+    const norm = normalizeTagClient(tag);
+    const preset = getTagPresets().find(p => p.value.toLowerCase() === norm.toLowerCase());
+    return preset ? preset.hint : `自定义标签: ${norm}`;
+  }
+
+  function renderProjectTags(tags, source) {
+    const list = Array.isArray(tags) ? tags.filter(Boolean) : [];
+    if (!list.length) return "";
+    const srcText = source === "manual" ? "手动配置" : "自动识别";
+    return `<div class="proj-tags">${list.map((tg, idx) => {
+      const cls = getTagCssClass(tg);
+      const roleTip = idx === 0 ? "注册/登录方式 · " : "";
+      const tip = `${roleTip}${getTagHint(tg)}（${srcText}，点击「编辑」可微调顺序或增删）`;
+      return `<span class="proj-tag ${cls}" title="${esc(tip)}">${esc(tg)}</span>`;
+    }).join("")}</div>`;
+  }
+
   function renderProxyTag(proxyMode, proxyProfile) {
     const mode = String(proxyMode || (proxyProfile && proxyProfile.mode) || "local_pool").toLowerCase();
     if (mode === "dynamic") {
@@ -1487,6 +1642,7 @@
           <td>
             <span class="proj-link" onclick="selectLogGroup('${esc(t.id)}', true)">${esc(t.name)}</span>
             <div class="mono sub-muted">${esc(t.id)} · ${esc(t.type)}</div>
+            ${renderProjectTags(t.effective_tags, t.tags_source)}
           </td>
           <td style="white-space:nowrap;">
             <div>北京 <b>${esc(t.shanghai_time)}</b></div>
@@ -1853,10 +2009,160 @@
     document.getElementById("fType").value = item.type;
     document.getElementById("fEntry").value = item.entry;
     document.getElementById("fArgs").value = item.args;
+    initTagEditor(item.detected_tags || [], "auto", item.detected_tags || []);
   }
 
   let currentEditCliProfile = null;
   let currentEditProxyProfile = null;
+  let currentEditTags = [];
+  let currentEditDetectedTags = [];
+  let currentEditTagsMode = "auto";
+
+  function dedupeTagsClient(list) {
+    const out = [];
+    const seen = new Set();
+    for (const raw of (list || [])) {
+      const norm = normalizeTagClient(raw);
+      if (!norm) continue;
+      const key = norm.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(norm);
+    }
+    return out;
+  }
+
+  function initTagEditor(tags, mode, detectedTags) {
+    currentEditDetectedTags = dedupeTagsClient(detectedTags || []);
+    currentEditTagsMode = mode === "manual" ? "manual" : "auto";
+    currentEditTags = dedupeTagsClient(currentEditTagsMode === "manual" ? (tags || []) : currentEditDetectedTags);
+    const inp = document.getElementById("fCustomTagInput");
+    if (inp) inp.value = "";
+    renderTagEditor();
+  }
+
+  function renderTagEditor() {
+    const presets = getTagPresets();
+    const selectedSet = new Set(currentEditTags.map(t => t.toLowerCase()));
+
+    const badge = document.getElementById("fTagsModeBadge");
+    const resetBtn = document.getElementById("fTagsResetBtn");
+    if (badge) {
+      if (currentEditTagsMode === "manual") {
+        badge.className = "pill run";
+        badge.textContent = "✏️ 手动配置";
+      } else {
+        badge.className = "pill on";
+        badge.textContent = "✨ 自动识别";
+      }
+    }
+    if (resetBtn) {
+      resetBtn.style.display = currentEditTagsMode === "manual" ? "inline-flex" : "none";
+    }
+
+    const orderBar = document.getElementById("fTagOrderBar");
+    if (orderBar) {
+      if (currentEditTags.length) {
+        orderBar.innerHTML = `<span class="sub-muted" style="font-size:11.5px;margin-right:2px;">展示顺序(首位=注册方式):</span>` + currentEditTags.map((tg, idx) => {
+          const cls = getTagCssClass(tg);
+          const isFirst = idx === 0;
+          const pinBtn = isFirst
+            ? `<span style="font-size:10.5px;color:#fde68a;" title="当前第一位：注册/登录方式">★</span>`
+            : `<span class="t-pin" data-tag="${esc(tg)}" onclick="promoteEditTagFirst(this.dataset.tag)" title="设为第一位（注册/登录方式）">⬆</span>`;
+          return `<span class="proj-tag ${cls} tag-order-item ${isFirst ? "is-primary" : ""}">${pinBtn}<span>${esc(tg)}</span><span class="t-del" data-tag="${esc(tg)}" onclick="removeEditTag(this.dataset.tag)" title="移除标签">×</span></span>`;
+        }).join("");
+      } else {
+        orderBar.innerHTML = `<span class="sub-muted" style="font-size:12px;">当前未选标签（点下方预设或输入自定义标签，第 1 个为注册/登录方式）</span>`;
+      }
+    }
+
+    const grid = document.getElementById("fTagPresetsGrid");
+    if (grid) {
+      grid.innerHTML = presets.map(p => {
+        const isSel = selectedSet.has(p.value.toLowerCase());
+        const cls = getTagCssClass(p.value);
+        return `<button type="button" class="tag-chip-btn ${isSel ? "selected " + cls : ""}" onclick="togglePresetTag('${esc(p.value)}')" title="${esc(p.hint)}">${isSel ? "✓ " : ""}${esc(p.label)}</button>`;
+      }).join("");
+    }
+
+    const hintEl = document.getElementById("fTagsAutoHint");
+    if (hintEl) {
+      if (currentEditDetectedTags.length) {
+        hintEl.textContent = `自动探测建议（首位为注册方式）：${currentEditDetectedTags.join(" · ")}（点已选标签上的 ⬆ 可随时将其置顶到第一位）`;
+      } else {
+        hintEl.textContent = "未自动探测到特征，可点选上方预设或输入自定义标签（第 1 位代表注册/登录方式）。";
+      }
+    }
+  }
+
+  function promoteEditTagFirst(tagValue) {
+    const key = String(tagValue || "").toLowerCase();
+    const idx = currentEditTags.findIndex(t => t.toLowerCase() === key);
+    if (idx <= 0) return;
+    const [picked] = currentEditTags.splice(idx, 1);
+    currentEditTags.unshift(picked);
+    currentEditTagsMode = "manual";
+    renderTagEditor();
+  }
+
+  function togglePresetTag(tagValue) {
+    const norm = normalizeTagClient(tagValue);
+    if (!norm) return;
+    const key = norm.toLowerCase();
+    const idx = currentEditTags.findIndex(t => t.toLowerCase() === key);
+    if (idx >= 0) {
+      currentEditTags.splice(idx, 1);
+    } else {
+      currentEditTags.push(norm);
+    }
+    currentEditTagsMode = "manual";
+    renderTagEditor();
+  }
+
+  function removeEditTag(tagValue) {
+    const key = String(tagValue || "").toLowerCase();
+    currentEditTags = currentEditTags.filter(t => t.toLowerCase() !== key);
+    currentEditTagsMode = "manual";
+    renderTagEditor();
+  }
+
+  function addCustomTagFromInput() {
+    const inp = document.getElementById("fCustomTagInput");
+    if (!inp) return true;
+    const raw = inp.value.trim();
+    if (!raw) return true;
+    const parts = raw.split(/[,，;/|]+/).map(s => normalizeTagClient(s)).filter(Boolean);
+    if (!parts.length) return true;
+    for (const p of parts) {
+      if (p.length > 24) {
+        toast(`标签「${p}」长度不能超过 24 个字符`, "err");
+        return false;
+      }
+    }
+    const merged = dedupeTagsClient([...currentEditTags, ...parts]);
+    if (merged.length > 15) {
+      toast("单个项目最多配置 15 个标签", "err");
+      return false;
+    }
+    currentEditTags = merged;
+    currentEditTagsMode = "manual";
+    inp.value = "";
+    renderTagEditor();
+    return true;
+  }
+
+  function onCustomTagKeydown(ev) {
+    if (ev.key === "Enter" || ev.key === "," || ev.key === "，") {
+      ev.preventDefault();
+      addCustomTagFromInput();
+    }
+  }
+
+  function resetTagsToAuto() {
+    currentEditTagsMode = "auto";
+    currentEditTags = [...currentEditDetectedTags];
+    renderTagEditor();
+  }
 
   function updateProxyModeHint() {
     const el = document.getElementById("fProxyHint");
@@ -2006,6 +2312,7 @@
     currentEditProxyProfile = { mode: "local_pool", has_file: false, has_dynamic_config: false, local_ports: "7000-7195" };
     document.getElementById("fProxyMode").value = "local_pool";
     updateProxyModeHint();
+    initTagEditor([], "auto", []);
     document.getElementById("fUtc").value = (useSuggested && localData) ? localData.suggested_utc_time : (localData?.suggested_utc_time || "00:15");
     syncBjFromUtc();
 
@@ -2048,6 +2355,7 @@
     const targetMode = String(t.proxy_mode || currentEditProxyProfile.mode || "local_pool").toLowerCase();
     pSel.value = ["local_pool", "dynamic", "direct"].includes(targetMode) ? targetMode : "local_pool";
     updateProxyModeHint();
+    initTagEditor(t.tags || t.effective_tags || [], t.tags_source || "auto", t.detected_tags || []);
     document.getElementById("taskModal").classList.add("open");
   }
 
@@ -2093,6 +2401,10 @@
   }
 
   async function submitTaskForm() {
+    const pendingTagInp = document.getElementById("fCustomTagInput");
+    if (pendingTagInp && pendingTagInp.value.trim()) {
+      if (!addCustomTagFromInput()) return;
+    }
     const body = {
       id: document.getElementById("fId").value.trim(),
       name: document.getElementById("fName").value.trim(),
@@ -2105,6 +2417,8 @@
       retry: Number(document.getElementById("fRetry").value),
       auto_retry_failed: Number(document.getElementById("fAutoRetryFailed").value),
       proxy_mode: document.getElementById("fProxyMode").value || "local_pool",
+      tags_mode: currentEditTagsMode,
+      tags: currentEditTagsMode === "auto" ? null : currentEditTags,
     };
     try {
       if (editingTaskId) {
